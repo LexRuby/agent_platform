@@ -43,6 +43,7 @@ from app.agent_capabilities import (
     init_agent_capabilities,
 )
 from app.agent_type import AgentTypeMiddleware
+from app.agent_group import AgentGroupMiddleware, agent_group_router
 from app.account_workspace import AccountWorkspaceManager
 from app.agent_version import AgentVersionMiddleware, agent_version_router
 from app.auth import (
@@ -177,6 +178,9 @@ app.include_router(auth_router)
 # 主理人预置团队：member 推荐 API（中间件见下方包装链）
 app.include_router(leader_team_router)
 
+# 小A 分组：分组 CRUD / 排序 / 移动 API（中间件见下方包装链）
+app.include_router(agent_group_router)
+
 # 团队封档：归档草稿/确认/列表 API
 app.include_router(team_archive_router)
 
@@ -283,7 +287,7 @@ app = _StartupHook(
                     PromptTemplateSchemaMiddleware(
                         AgentVersionMiddleware(
                             AgentShareDeleteCleanupMiddleware(
-                                LeaderTeamMiddleware(AgentTypeMiddleware(app)),
+                                LeaderTeamMiddleware(AgentTypeMiddleware(AgentGroupMiddleware(app))),
                                 storage,
                             ),
                         ),
