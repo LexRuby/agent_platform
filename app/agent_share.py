@@ -331,7 +331,11 @@ class AgentShareDeleteCleanupMiddleware:
     def __init__(self, app: Any, storage: StorageBase) -> None:
         self.app = app
         self.storage = storage
-        self.client = storage._client  # noqa: SLF001 - 与共享策略共用 Redis
+
+    @property
+    def client(self) -> Any:
+        """活的 Redis 客户端（lifespan 后才建立，勿在构造时缓存）。"""
+        return self.storage._client  # noqa: SLF001 - 与共享策略共用 Redis
 
     async def __call__(self, scope, receive, send) -> None:
         if scope.get("type") != "http":
