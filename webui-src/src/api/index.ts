@@ -17,6 +17,8 @@ export { healthApi } from './health';
 export { authApi } from './auth';
 export { usageApi } from './usage';
 export { agentShareApi } from './agentShare';
+export { agentGroupApi } from './agentGroup';
+export type { AgentGroupState } from './agentGroup';
 export { agentVersionApi } from './agentVersion';
 export type {
     AgentVersionStatus,

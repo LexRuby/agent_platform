@@ -70,6 +70,10 @@ export interface AgentView extends RecordBase {
         current_version: number | null;
         latest_version: number | null;
     };
+    /** 业务分组（后端中间件注入）：分组名，未分组为 null。 */
+    group?: string | null;
+    /** 组内顺序序号（后端中间件注入，从 1 起；未分组为 0）。 */
+    step?: number;
 }
 
 export interface TeamMemberRef {
