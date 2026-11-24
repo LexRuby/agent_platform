@@ -168,7 +168,18 @@
       "memberBadge": "小A",
       "leaderTooltip": "大A 主理人：规划任务、组建团队、分派工作",
       "memberTooltip": "小A 专家：垂直领域专家，可被大A 邀请协作",
-      "frozenTooltip": "已冻结封板 v{{version}}：配置固定，自我迭代停止"
+      "frozenTooltip": "已冻结封板 v{{version}}：配置固定，自我迭代停止",
+      "groupLabel": "分组",
+      "ungrouped": "未分组",
+      "emptyGroup": "空",
+      "newGroup": "新建分组",
+      "newGroupPlaceholder": "分组名称",
+      "renameGroup": "重命名",
+      "deleteGroup": "删除分组",
+      "deleteGroupConfirm": "删除分组后，组内智能体将变为未分组。",
+      "moveToGroup": "移动到分组",
+      "moveUp": "上移",
+      "moveDown": "下移"
     },
     "session": {
       "label": "会话",

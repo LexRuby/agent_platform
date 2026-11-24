@@ -168,7 +168,18 @@
       "memberBadge": "小A",
       "leaderTooltip": "Team leader: plans tasks, builds the team, delegates work",
       "memberTooltip": "Domain expert: invited by the leader to collaborate",
-      "frozenTooltip": "Frozen at v{{version}}: config locked, self-iteration stopped"
+      "frozenTooltip": "Frozen at v{{version}}: config locked, self-iteration stopped",
+      "groupLabel": "Group",
+      "ungrouped": "Ungrouped",
+      "emptyGroup": "empty",
+      "newGroup": "New group",
+      "newGroupPlaceholder": "Group name",
+      "renameGroup": "Rename",
+      "deleteGroup": "Delete group",
+      "deleteGroupConfirm": "Deleting a group will ungroup its agents.",
+      "moveToGroup": "Move to group",
+      "moveUp": "Move up",
+      "moveDown": "Move down"
     },
     "session": {
       "label": "Session",
