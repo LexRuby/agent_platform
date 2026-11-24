@@ -3,7 +3,9 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { AgentView, ContextConfig, InviteConfig, ReActConfig } from '@/api';
+import { agentGroupApi } from '@/api';
 import { agentVersionApi, type AgentVersionStatus } from '@/api/agentVersion';
+import { GroupPicker } from '@/components/form/GroupPicker';
 import { MemberPicker } from '@/components/form/MemberPicker';
 import {
 	AgentFormFields,
@@ -43,6 +45,8 @@ export function EditAgentDialog({ open, onOpenChange, agent, onUpdated }: Props)
 	const [values, setValues] = useState<AgentFormValues | null>(null);
 	const [errorMsg, setErrorMsg] = useState('');
 	const [selectedMembers, setSelectedMembers] = useState<string[]>([]);
+	// 业务分组（小A 专属）
+	const [group, setGroup] = useState<string | null>(null);
 	// 版本封板状态（打开对话框时从后端拉取）
 	const [versionStatus, setVersionStatus] = useState<AgentVersionStatus | null>(null);
 	const [versionBusy, setVersionBusy] = useState(false);
@@ -56,6 +60,7 @@ export function EditAgentDialog({ open, onOpenChange, agent, onUpdated }: Props)
 				setValues(null);
 				setErrorMsg('');
 				setSelectedMembers([]);
+				setGroup(null);
 				setVersionStatus(null);
 				initedFor.current = null;
 			}
@@ -68,6 +73,7 @@ export function EditAgentDialog({ open, onOpenChange, agent, onUpdated }: Props)
 		const base = defaultAgentFormValues(schema);
 		const d = agent.data;
 		setSelectedMembers(agent.team_members ?? []);
+		setGroup(agent.group ?? null);
 		setValues({
 			identity: {
 				...base.identity,
@@ -151,6 +157,14 @@ export function EditAgentDialog({ open, onOpenChange, agent, onUpdated }: Props)
 				},
 				{ silent: true },
 			);
+			// 分组有变化时同步（未分组 = null；leader 不参与分组）
+			if (!isLeader && (group ?? null) !== (agent.group ?? null)) {
+				try {
+					await agentGroupApi.assign(agent.id, group);
+				} catch {
+					// 分组失败不阻塞编辑流程
+				}
+			}
 			onOpenChange(false);
 			onUpdated?.();
 		} catch (e) {
@@ -210,6 +224,11 @@ export function EditAgentDialog({ open, onOpenChange, agent, onUpdated }: Props)
 						<AgentFormFields schema={schema} values={values} onChange={handleChange} />
 					) : (
 						<p className="text-muted-foreground text-sm">{t('common.loading')}</p>
+					)}
+					{values?.identity.agent_type !== 'leader' && (
+						<div className="pt-2">
+							<GroupPicker value={group} onChange={setGroup} />
+						</div>
 					)}
 					{values?.identity.agent_type === 'leader' && (
 						<div className="pt-2">

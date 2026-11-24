@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { ContextConfig, InviteConfig, ReActConfig } from '@/api';
+import { agentGroupApi } from '@/api';
 import { teamArchiveApi, type TeamArchive } from '@/api/leaderTeam';
 import {
 	AgentFormFields,
@@ -10,6 +11,7 @@ import {
 	type AgentFormValues,
 	type AgentSection,
 } from '@/components/form/AgentFormFields';
+import { GroupPicker } from '@/components/form/GroupPicker';
 import { MemberPicker } from '@/components/form/MemberPicker';
 import type { SchemaFormValue } from '@/components/form/SchemaForm';
 import { Alert, AlertDescription } from '@/components/ui/alert.tsx';
@@ -49,6 +51,8 @@ export function AgentDialog({ onCreated, children }: Props) {
 	const [errorMsg, setErrorMsg] = useState('');
 	// 预置团队成员（大A 专属）
 	const [selectedMembers, setSelectedMembers] = useState<string[]>([]);
+	// 业务分组（小A 专属）
+	const [group, setGroup] = useState<string | null>(null);
 	// 封档列表（从封档导入）
 	const [archives, setArchives] = useState<TeamArchive[]>([]);
 
@@ -60,6 +64,7 @@ export function AgentDialog({ onCreated, children }: Props) {
 			setValues(null);
 			setErrorMsg('');
 			setSelectedMembers([]);
+			setGroup(null);
 		}
 	}, [open, schema, values]);
 
@@ -144,7 +149,7 @@ export function AgentDialog({ onCreated, children }: Props) {
 		setErrorMsg('');
 		setSubmitting(true);
 		try {
-			await create(
+			const res = await create(
 				{
 					name,
 					system_prompt: values.identity.system_prompt as string | undefined,
@@ -162,6 +167,14 @@ export function AgentDialog({ onCreated, children }: Props) {
 				},
 				{ silent: true },
 			);
+			// 小A 建好后落到指定分组（未分组则不调）
+			if (!isLeader && group) {
+				try {
+					await agentGroupApi.assign(res.agent_id, group);
+				} catch {
+					// 分组失败不阻塞创建流程
+				}
+			}
 			setOpen(false);
 			onCreated?.();
 		} catch (e) {
@@ -207,6 +220,9 @@ export function AgentDialog({ onCreated, children }: Props) {
 						<AgentFormFields schema={schema} values={values} onChange={handleChange} />
 					) : (
 						<p className="text-muted-foreground text-sm">{t('common.loading')}</p>
+					)}
+					{!isLeader && (
+						<GroupPicker value={group} onChange={setGroup} />
 					)}
 					{isLeader && (
 						<MemberPicker
