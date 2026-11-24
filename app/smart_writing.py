@@ -23,7 +23,7 @@ AgentScope/mcp_data/2026-09-03_MCP注册规格-智能写作.json）。
   filter_solutions 在 action=filter 时 query 必填；user_results 按
   action 要求 name/time/info
 - 超时（注意事项 4）：extract_solutions / filter_solutions 是批量
-  LLM 并发任务 ≥300s，其余 60s
+  LLM 并发任务 ≥300s；其余 60s
 
 无状态 MCP：不签发 Mcp-Session-Id，每次请求独立处理——标准 MCP
 客户端（含 agentscope 内置 HttpMCPConfig）兼容此模式。
@@ -72,7 +72,7 @@ _DETAIL_DEFAULT_FIELDS = [
     "claimsIndList",
     "desc_detail",
 ]
-_DETAIL_MIN_INTERVAL = 2.0
+_DETAIL_MIN_INTERVAL = 0.2
 _DETAIL_LOCK = asyncio.Lock()
 _DETAIL_LAST_CALL = 0.0
 

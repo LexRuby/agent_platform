@@ -182,7 +182,7 @@
           },
           "query": {
             "type": "string",
-            "description": "仅记录用户意图，不参与检索"
+            "description": "记录用户原始检索意图；后端接口要求必填（内容不参与检索，可传简要意图描述）"
           },
           "source": {
             "type": "array",
@@ -198,6 +198,7 @@
           }
         },
         "required": [
+          "query",
           "names",
           "flag"
         ]
@@ -298,7 +299,7 @@
       "x_backend": [
         {
           "when": "always",
-          "endpoint": "http://116.204.102.229:30020/consult",
+          "endpoint": "http://140.210.4.206:30010/consult",
           "method": "get_patent_by_ids",
           "query_fields": [
             "pubids",

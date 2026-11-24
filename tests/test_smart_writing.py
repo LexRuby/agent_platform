@@ -92,17 +92,14 @@ class TestLoadTools:
         # 路由总表（文档第 3 节）：13 method 拆为 8（写作）+ 5（检索）
         assert sum(len(t["x_backend"]) for t in writing) == 8
         assert sum(len(t["x_backend"]) for t in search) == 5
-        # 地址规则：三个检索工具在 30010；get_patent_details（get_patent_by_ids）
-        # 与全部写作工具在后端 30020（见 mcp_data 工具层设计第 2 节路由表）
+        # 地址规则：检索类 4 工具（含 get_patent_details）都在 30010（有数据库的
+        # 服务器）；写作类 5 工具在 30020（无数据的服务，只做文本处理）。
         for t in writing:
             for r in t["x_backend"]:
                 assert ":30020" in r["endpoint"]
         for t in search:
-            expected = (
-                ":30020" if t["name"] == "get_patent_details" else ":30010"
-            )
             for r in t["x_backend"]:
-                assert expected in r["endpoint"]
+                assert ":30010" in r["endpoint"]
 
     def test_description_passthrough_real_package(self):
         """注意事项 1：description 必须原样注册不压缩——负例防混选。"""
@@ -333,6 +330,38 @@ class TestCallBackend:
                     client=client,
                 )
 
+    @pytest.mark.anyio
+    async def test_get_patent_details_uses_default_timeout(self, monkeypatch):
+        """get_patent_details 新建 HTTP 客户端时用 _DEFAULT_TIMEOUT（60s）。
+
+        历史教训：曾为“提速”把详情超时砍到 15s 并降级用 search 摘要兜底，
+        牺牲了详情证据的完整性。回退后必须用默认 60s，宁可等完整详情也不
+        降级丢证据。
+        """
+        captured = {}
+
+        class _FakeAsyncClient:
+            def __init__(self, timeout=None, **kwargs):
+                captured["timeout"] = timeout
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+            async def post(self, url, json=None):
+                return httpx.Response(200, json={"response": {"data": {"patents": []}}})
+
+        monkeypatch.setattr(sw.httpx, "AsyncClient", _FakeAsyncClient)
+        pkg = Path(__file__).parent.parent / "mcp_registry" / "patent_search.json"
+        tools = {t["name"]: t for t in sw.load_tools(pkg)}
+        await sw.call_backend(
+            tools["get_patent_details"],
+            {"pubids": ["CN1"], "patent_source": "cn"},
+        )
+        assert captured["timeout"] == sw._DEFAULT_TIMEOUT
+
 
 class TestMcpEndpoint:
     """无状态 MCP JSON-RPC 协议（与官方 agentscope HttpMCPConfig 对接面）。"""
@@ -422,6 +451,12 @@ class TestTimeoutConfig:
         assert sw._SLOW_TOOLS == {"extract_solutions", "filter_solutions"}
         assert sw._SLOW_TIMEOUT >= 300.0
         assert sw._DEFAULT_TIMEOUT < sw._SLOW_TIMEOUT
+
+    def test_patent_details_keeps_default_timeout_and_small_interval(self):
+        """专利详情用默认 60s 超时（不降级丢证据），仅保留串行最小间隔避免
+        多次详情调用排队拖慢——这才是“不牺牲效果”的提速手段。"""
+        assert not hasattr(sw, "_DETAIL_TIMEOUT")
+        assert sw._DETAIL_MIN_INTERVAL < 1.0
 
     def test_real_package_slow_tools_registered(self):
         """真实注册包里两个慢工具确实存在（超时配置不悬空）。"""

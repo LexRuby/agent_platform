@@ -18,8 +18,10 @@ from app.prompt_templates import list_prompt_templates
 
 
 PATENT_AGENT_NAMES = (
+    "专利说明书摘要智能体",
     "专利权利要求智能体",
-    "专利背景与发明内容智能体",
+    "专利背景技术智能体",
+    "专利发明内容智能体",
     "专利具体实施方式智能体",
     "专利技术信息提取智能体",
     "专利技术方案分析智能体",

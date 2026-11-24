@@ -30,7 +30,7 @@ class _Storage:
         return self.record
 
 
-def test_seven_paper_templates_have_profile_and_fact_boundaries():
+def test_paper_templates_have_profile_and_fact_boundaries():
     templates = {item["name"]: item for item in list_prompt_templates()}
     assert set(PAPER_TEMPLATE_NAMES) <= templates.keys()
     for name in PAPER_TEMPLATE_NAMES:
@@ -88,3 +88,11 @@ async def test_regular_agent_does_not_get_paper_search():
         "agent-2",
     )
     assert tools == []
+
+
+def test_paper_agents_default_fill_with_fallback_list():
+    """论文智能体信息不足时默认兜底、不留空缺，并输出「兜底假设清单」。"""
+    templates = {item["name"]: item["content"] for item in list_prompt_templates()}
+    for name in PAPER_TEMPLATE_NAMES:
+        assert "兜底假设清单" in templates[name]
+        assert "不修改则采用我的兜底" in templates[name]

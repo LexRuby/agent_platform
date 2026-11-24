@@ -15,6 +15,7 @@ from .patent_search_tools import PatentRegistrySearchTool, _tool_specs
 
 PAPER_AGENT_PROFILE_MARKER = "agentforge-profile: paper-drafting"
 PAPER_TEMPLATE_NAMES = (
+    "论文标题与摘要智能体",
     "论文研究现状智能体",
     "论文科学问题智能体",
     "论文方法论智能体",

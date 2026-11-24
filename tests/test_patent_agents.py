@@ -41,7 +41,8 @@ def test_three_patent_agent_templates_have_search_contract():
     }
     drafting = {
         "专利权利要求智能体",
-        "专利背景与发明内容智能体",
+        "专利背景技术智能体",
+        "专利发明内容智能体",
         "专利具体实施方式智能体",
     }
     expected = drafting | {
@@ -58,6 +59,44 @@ def test_three_patent_agent_templates_have_search_contract():
         assert "不得" in content and "不重复" in content
     assert pst.PATENT_EXTRACTION_PROFILE_MARKER in templates["专利技术信息提取智能体"]["content"]
     assert pst.PATENT_ANALYSIS_PROFILE_MARKER in templates["专利技术方案分析智能体"]["content"]
+
+
+def test_patent_details_endpoint_points_to_search_server():
+    """详情服务与检索服务同地址同端口（仅 method 不同）。
+
+    历史故障：endpoint 曾被误配成 116.204.102.229:30020（另一台数据库异常的
+    服务器），导致 get_patent_details 一直返回“访问数据库异常”。此处锁定
+    正确地址，防止回归。
+    """
+    backend = pst._tool_specs()["get_patent_details"]["x_backend"][0]
+    assert backend["endpoint"] == "http://140.210.4.206:30010/consult"
+    assert backend["method"] == "get_patent_by_ids"
+
+
+def test_search_by_principle_requires_query_field():
+    """后端 extend_patent_search 强制读取 query['query']，缺该字段会 KeyError。
+
+    历史故障：query 被标为可选，agent 只传 names/flag 时后端异常，返回
+    no skill。此处锁定 query 必填，防止回归。
+    """
+    schema = pst._tool_specs()["search_by_principle"]["inputSchema"]
+    assert "query" in schema["required"]
+
+
+def test_claims_agent_prompt_drafts_before_searching():
+    """权利要求智能体采用 Draft-first：先一次性出完整初稿，检索核验后置，
+    且检索合并为最少往返、失败快速降级——避免串行 search→get_details 拖慢整轮。"""
+    templates = {item["name"]: item["content"] for item in list_prompt_templates()}
+    content = templates["专利权利要求智能体"]
+    # 先出稿、后核验：初稿是交付主体，不得因检索未完成而延迟
+    assert "先出稿" in content and "后核验" in content
+    assert "不得因检索未完成而延迟" in content
+    # 最少检索往返：一次 search + 一次批量 get_details，不逐篇串行
+    assert "一次 `search_patents`" in content
+    assert "一次 `get_patent_details` 批量读取" in content
+    assert "不得逐篇串行拉取" in content
+    # 检索失败快速降级，不反复重试
+    assert "不得反复重试" in content
 
 
 def test_new_patent_agents_expose_input_and_json_output_contracts():
@@ -309,3 +348,18 @@ async def test_claim_support_reports_uncovered_feature():
     result = json.loads(chunk.content[0].text)
     assert result["passed"] is False
     assert result["issues"][0]["sections"] == ["发明内容", "具体实施方式"]
+
+
+def test_patent_drafting_agents_default_fill_with_fallback_list():
+    """专利写作智能体信息不足时默认兜底、不留空缺，并输出「兜底假设清单」。"""
+    templates = {item["name"]: item["content"] for item in list_prompt_templates()}
+    drafting = (
+        "专利说明书摘要智能体",
+        "专利权利要求智能体",
+        "专利背景技术智能体",
+        "专利发明内容智能体",
+        "专利具体实施方式智能体",
+    )
+    for name in drafting:
+        assert "兜底假设清单" in templates[name]
+        assert "不修改则采用我的兜底" in templates[name]
