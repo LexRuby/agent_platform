@@ -116,6 +116,7 @@ async def test_profile_agent_gets_patent_search_and_quality_tools():
     )
     assert [tool.name for tool in tools] == [
         "search_patents",
+        "search_by_principle",
         "get_patent_details",
         "search_journals",
         "validate_claim_structure",
@@ -147,7 +148,7 @@ async def test_analysis_agent_gets_extensible_patent_and_web_search():
         _Storage(pst.PATENT_ANALYSIS_PROFILE_MARKER), "admin", "agent-3",
     )
     assert [tool.name for tool in tools] == [
-        "search_patents", "get_patent_details", "search_journals",
+        "search_patents", "search_by_principle", "get_patent_details", "search_journals",
         "validate_claim_structure", "check_patent_terminology",
         "check_claim_support", "anysearch_search",
     ]

@@ -86,13 +86,29 @@ class TestAssignments:
             "专利发明内容智能体",
             "专利具体实施方式智能体",
             "专利背景技术智能体",
+            "专利划界检索智能体",
+            "专利差异化独权骨架智能体",
+            "专利上位概括智能体",
+            "专利方案融合评估智能体",
+            "专利方案润色智能体",
+            "专利参考文献校对智能体",
+            "专利公式图表智能体",
+            "专利AI去除智能体",
         }
 
-    def test_no_oversized_full_pipeline_skills_assigned(self):
-        """写作小A 不派全流程大技能包（读整篇会拖垮一轮，见性能约束）。"""
-        huge = {"mechanical-patent-writer", "chemistry-patent-writer", "ai-copyright"}
+    def test_assigned_skills_are_loadable_size(self):
+        """分配的技能核心版 SKILL.md 必须足够小（< 50KB），避免读整篇拖垮一轮。
+
+        领域大技能包已压缩成 10~15KB 核心版（全文备份在 SKILL.full.md），
+        因此可以安全派给写作小A；这里用大小上限守住「可加载」约束。
+        """
         for agent, ids in PATENT_SKILL_ASSIGNMENTS.items():
-            assert huge.isdisjoint(ids), f"{agent} 不应分配大技能包"
+            for skill_id in ids:
+                md = ask._PATENT_SKILLS_DIR / skill_id / "SKILL.md"
+                assert md.exists(), f"{skill_id} 缺 SKILL.md"
+                assert md.stat().st_size < 50_000, (
+                    f"{skill_id} 的 SKILL.md 过大（{md.stat().st_size}B）"
+                )
 
     def test_every_assigned_skill_exists_on_disk(self):
         """分配引用的技能 id 都必须在 patent_skills/ 里真实存在。"""
@@ -147,9 +163,11 @@ class TestEndpoint:
         assert resp.agent_name == "专利权利要求智能体"
         registered = [s for s in resp.skills if s.source == "registered"]
         builtin = [s for s in resp.skills if s.source == "builtin"]
-        # 注册：patent-application / patent-chart / patent-disclosure
+        # 注册：基础撰写 + 预评估/功能性限定审查 + 机械/化学领域能力
         assert {s.id for s in registered} == {
             "patent-application", "patent-chart", "patent-disclosure",
+            "patent-pre-assessment", "patent-functional-limitation",
+            "patent-mechanical-drafting", "patent-chemistry-drafting",
         }
         assert "SolidifySkill" in {s.id for s in builtin}
         assert "search_patents" in {s.id for s in builtin}
@@ -228,3 +246,21 @@ class TestPatentSkillDirective:
     def test_apply_skips_empty_prompt(self):
         assert apply_patent_skill_directive(None, "专利权利要求智能体") is None
         assert apply_patent_skill_directive("", "专利权利要求智能体") == ""
+
+
+class TestDomainConditionalSkills:
+    def test_domain_skills_are_marked(self):
+        assert _read_registered_skill("patent-mechanical-drafting").domain == "mechanical"
+        assert _read_registered_skill("patent-chemistry-drafting").domain == "chemistry"
+        # 基础能力不带 domain 标记
+        assert _read_registered_skill("patent-application").domain is None
+        assert _read_registered_skill("patent-triz").domain is None
+
+    def test_directive_groups_base_and_domain(self):
+        text = patent_skill_directive("专利权利要求智能体")
+        assert "基础能力" in text
+        assert "领域能力（条件触发）" in text
+        # 领域能力条目应出现在领域分组中
+        domain_idx = text.index("领域能力")
+        assert text.index("机械结构撰写") > domain_idx
+        assert text.index("化学组合物撰写") > domain_idx

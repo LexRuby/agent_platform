@@ -36,6 +36,7 @@ _REGISTRY_PATH = (
 )
 _DEFAULT_TOOL_NAMES = (
     "search_patents",
+    "search_by_principle",
     "get_patent_details",
     "search_journals",
 )

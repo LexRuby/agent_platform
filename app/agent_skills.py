@@ -39,14 +39,19 @@ _BASE_DIR = Path(__file__).resolve().parent.parent
 _PATENT_SKILLS_DIR = _BASE_DIR / "patent_skills"
 
 # agent 名 → 技能 id 列表（一个技能可分配给多个 agent）。
-# 分配依据：专利写作流水线各阶段职责。
+# 分配依据：专利写作流水线各阶段职责 + 领域专属方法论。
 #
-# 注意：只分配「小而聚焦」的技能（单个 SKILL.md 几十 KB 以内）。全流程
-# 大技能包（mechanical-patent-writer 224KB、chemistry-patent-writer 103KB、
-# ai-copyright 46KB）是整本方法论参考，Skill 工具一读就整篇灌进上下文，
-# 会直接拖垮一轮（实测具体实施方式智能体读 224KB 机械包 5 分钟超时）。
-# 这些大包保留在 patent_skills/ 里但不派给写作小A，写作小A 的详细方法
-# 已写在各自 prompt_templates 里。
+# 机械/化学领域大技能包（mechanical-patent-writer / chemistry-patent-writer）
+# 已拆解为可单独调用的能力，避免整本方法论灌进单个写作小A：
+#   - 基础能力（跨领域，随时可用）：patent-triz（TRIZ 创新）、
+#     patent-pre-assessment（双预评估）、patent-functional-limitation
+#     （功能性限定审查）、patent-figure-formula（公式图表，含机械附图规范）。
+#   - 领域能力（条件触发，skill.json 带 ``domain`` 标记）：
+#     patent-mechanical-drafting（机械结构撰写）、patent-chemistry-drafting
+#     （化学组合物撰写）。
+# 基础能力按岗位职责分发到各环节；领域能力仅在确认方案属于机械/化学方向时
+# 由对应撰写环节读取（运行时指令据此区分「基础能力/领域能力」）。
+# 原大包仅保留为全文参考（SKILL.full.md），不再整体注入任何写作小A。
 PATENT_SKILL_ASSIGNMENTS: dict[str, list[str]] = {
     "专利撰写主理人": [
         "patent-disclosure",
@@ -54,6 +59,8 @@ PATENT_SKILL_ASSIGNMENTS: dict[str, list[str]] = {
         "patent-docket",
         "patent-distill",
         "patent-exam-policy",
+        "ai-copyright",
+        "patent-oa",
     ],
     "专利技术信息提取智能体": [
         "patent-disclosure",
@@ -65,11 +72,16 @@ PATENT_SKILL_ASSIGNMENTS: dict[str, list[str]] = {
         "patent-reader",
         "patent-chart",
         "patent-map",
+        "patent-triz",
     ],
     "专利权利要求智能体": [
         "patent-application",
         "patent-chart",
         "patent-disclosure",
+        "patent-pre-assessment",
+        "patent-functional-limitation",
+        "patent-mechanical-drafting",
+        "patent-chemistry-drafting",
     ],
     "专利说明书摘要智能体": [
         "patent-application",
@@ -78,15 +90,62 @@ PATENT_SKILL_ASSIGNMENTS: dict[str, list[str]] = {
     "专利发明内容智能体": [
         "patent-application",
         "patent-disclosure",
+        "patent-mechanical-drafting",
+        "patent-chemistry-drafting",
     ],
     "专利具体实施方式智能体": [
         "patent-application",
         "patent-disclosure",
+        "patent-mechanical-drafting",
+        "patent-chemistry-drafting",
     ],
     "专利背景技术智能体": [
         "patent-application",
         "patent-biblio-search",
         "patent-reader",
+        "patent-mechanical-drafting",
+        "patent-chemistry-drafting",
+    ],
+    "专利划界检索智能体": [
+        "patent-delineation-search",
+        "patent-biblio-search",
+        "patent-reader",
+        "patent-map",
+        "patent-pre-assessment",
+    ],
+    "专利差异化独权骨架智能体": [
+        "patent-differentiation-skeleton",
+        "patent-reader",
+        "patent-chart",
+        "patent-functional-limitation",
+    ],
+    "专利上位概括智能体": [
+        "patent-generalization",
+        "patent-application",
+    ],
+    "专利方案融合评估智能体": [
+        "patent-solution-fusion",
+        "patent-disclosure",
+        "patent-triz",
+        "patent-pre-assessment",
+    ],
+    "专利方案润色智能体": [
+        "patent-solution-polish",
+        "patent-disclosure",
+    ],
+    "专利参考文献校对智能体": [
+        "patent-reference-proofread",
+        "patent-application",
+        "patent-biblio-search",
+    ],
+    "专利公式图表智能体": [
+        "patent-figure-formula",
+        "patent-disclosure",
+        "patent-application",
+    ],
+    "专利AI去除智能体": [
+        "patent-ai-removal",
+        "ai-copyright",
     ],
 }
 
@@ -125,26 +184,46 @@ def patent_skill_directive(agent_name: str | None) -> str:
 
     返回空串表示该 agent 无专利技能分配。内容只列 name/description
     （渐进式披露），并指引用 Skill 工具按需读全文。
+
+    区分基础能力与领域能力：带 ``domain`` 标记的技能是「领域技能」，
+    仅在确认方案属于该技术领域（机械/化学）时读取；基础能力按岗位职责
+    随时可用。
     """
     if not agent_name:
         return ""
     ids = PATENT_SKILL_ASSIGNMENTS.get(agent_name)
     if not ids:
         return ""
-    lines: list[str] = []
+    base_lines: list[str] = []
+    domain_lines: list[str] = []
     for skill_id in ids:
         card = _read_registered_skill(skill_id)
         if card is None:
             continue
-        lines.append(f"- {card.name}（Skill 名：`{_runtime_skill_name(skill_id)}`）：{card.description}")
-    if not lines:
+        line = f"- {card.name}（Skill 名：`{_runtime_skill_name(skill_id)}`）：{card.description}"
+        if card.domain:
+            domain_lines.append(line)
+        else:
+            base_lines.append(line)
+    if not base_lines and not domain_lines:
         return ""
+    sections: list[str] = []
+    if base_lines:
+        sections.append(
+            "基础能力（与岗位职责对应，随时可用）：\n" + "\n".join(base_lines)
+        )
+    if domain_lines:
+        sections.append(
+            "领域能力（条件触发）：仅当确认技术方案属于对应技术领域"
+            "（机械/化学）时才用 `Skill` 工具读取并遵循，非该领域则跳过：\n"
+            + "\n".join(domain_lines)
+        )
     return (
         "\n\n## 你的专属技能（专利写作）\n"
         "系统已为你装配以下与岗位职责一一对应的专属技能。开始任务前，"
         "先用 `Skill` 工具读取与当前任务相关的技能全文（填入上面标注的 "
         "Skill 名），并严格遵循其中的方法论、步骤与模板，不要凭记忆即兴发挥；"
-        "与当前任务无关的技能无需读取，以免浪费步骤：\n" + "\n".join(lines)
+        "与当前任务无关的技能无需读取，以免浪费步骤：\n" + "\n\n".join(sections)
     )
 
 
@@ -185,6 +264,7 @@ class AgentSkill(BaseModel):
     tags: list[str] = []
     source: str  # "registered"（注册技能包） | "builtin"（内置能力）
     category: str
+    domain: str | None = None  # 领域技能标记（"mechanical"/"chemistry"），用于条件调用
 
 
 class AgentSkillsResponse(BaseModel):
@@ -232,6 +312,7 @@ def _read_registered_skill(skill_id: str) -> AgentSkill | None:
         tags=[t for t in meta.get("tags", []) if isinstance(t, str)],
         source="registered",
         category="专利技能",
+        domain=meta.get("domain"),
     )
 
 
