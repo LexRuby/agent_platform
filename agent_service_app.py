@@ -137,6 +137,13 @@ app = create_app(
     message_bus=InMemoryMessageBus(),
     workspace_manager=AccountWorkspaceManager(
         basedir=str(BASE_DIR / "data" / "workspaces"),
+        # 专利写作技能包（patent_skills/）作为全局技能种子：每个 agent
+        # 首次装配技能分区时自动获得这 13 个 SKILL.md，经 skill_viewer
+        # 渐进式读全文（仅 name/description 注入 <agent-skills>，不占
+        # 过多上下文）。分配关系由 app/agent_skills.py 按 agent 名维护。
+        skill_paths=sorted(
+            str(p) for p in (BASE_DIR / "patent_skills").iterdir() if p.is_dir()
+        ),
     ),
     knowledge_base_manager=CollectionPerKbManager(
         storage=storage,
