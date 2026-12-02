@@ -1,0 +1,14 @@
+{
+  "name": "patent-solution-polish",
+  "display_name": "方案融合结果润色",
+  "description": "对融合后的 Final_result 做授权率导向的润色：补齐技术链（问题-手段-效果）、强化创新点表达、统一变量命名与公式规范、规范专利语言，输出可直接交付代理机构的终稿口径。",
+  "tags": [
+    "方案润色",
+    "授权率",
+    "技术链",
+    "变量规范",
+    "终稿口径"
+  ],
+  "version": "1.0.0",
+  "author": "agentforge-patent"
+}

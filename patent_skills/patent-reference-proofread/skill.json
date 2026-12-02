@@ -1,0 +1,14 @@
+{
+  "name": "patent-reference-proofread",
+  "display_name": "参考文献校对与润色",
+  "description": "校对申请文件中引用的对比文件/参考文献：公开号格式、背景技术段的 D1/D2 引用完整性、文献与正文描述一致性、著录项规范，并润色引用表述。",
+  "tags": [
+    "参考文献",
+    "校对",
+    "对比文件",
+    "公开号",
+    "引用规范"
+  ],
+  "version": "1.0.0",
+  "author": "agentforge-patent"
+}

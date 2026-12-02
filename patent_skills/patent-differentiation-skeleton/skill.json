@@ -1,0 +1,14 @@
+{
+  "name": "patent-differentiation-skeleton",
+  "display_name": "差异化管理与独权骨架",
+  "description": "把本方特征与 D1 逐项对比，用灰度等级确定每个特征放前序还是特征部分；用三步法决定区别特征放独权还是从权；产出 R2 必要性分类（共有/区别）与独权骨架。",
+  "tags": [
+    "差异化管理",
+    "独权骨架",
+    "前序",
+    "区别特征",
+    "灰度等级"
+  ],
+  "version": "1.0.0",
+  "author": "agentforge-patent"
+}

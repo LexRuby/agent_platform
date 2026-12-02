@@ -1,0 +1,14 @@
+{
+  "name": "patent-ai-removal",
+  "display_name": "AI去除",
+  "description": "对 AI 领域方案做去 AI 化脱敏与术语去除：数据集名/参数量/硬件型号/框架名/云服务等通用替换，医疗/自动驾驶/金融等 14 项行业替换，3DGS/NeRF 专项替换，以及论文→专利映射，使技术方案满足专利术语规范。",
+  "tags": [
+    "AI去除",
+    "脱敏",
+    "术语替换",
+    "论文转专利",
+    "去AI化"
+  ],
+  "version": "1.0.0",
+  "author": "agentforge-patent"
+}

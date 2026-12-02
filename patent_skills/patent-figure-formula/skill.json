@@ -1,0 +1,15 @@
+{
+  "name": "patent-figure-formula",
+  "display_name": "公式图表",
+  "description": "生成申请文件与交底书的公式和附图/框架图：方法流程图、系统架构图、模型结构图、线稿/CAD 提取等，规范公式变量说明与附图标记，输出可嵌入 Word 的图片与附图说明。",
+  "tags": [
+    "公式",
+    "附图",
+    "框架图",
+    "流程图",
+    "架构图",
+    "线稿"
+  ],
+  "version": "1.0.0",
+  "author": "agentforge-patent"
+}

@@ -1,0 +1,14 @@
+{
+  "name": "patent-solution-fusion",
+  "display_name": "方案融合与评估",
+  "description": "把多个子任务/子方案融合成一个可编辑的 Final_result 技术方案：结合待解决问题与用户任务，多方案取长补短、去重消歧、结构化输出，并做可专利性评估与缺口提示。",
+  "tags": [
+    "方案融合",
+    "Final_result",
+    "多方案整合",
+    "评估",
+    "子任务"
+  ],
+  "version": "1.0.0",
+  "author": "agentforge-patent"
+}
