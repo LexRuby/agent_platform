@@ -25,3 +25,5 @@ export type {
     VersionBrief,
     VersionDetail,
 } from './agentVersion';
+export { agentSkillsApi } from './agentSkills';
+export type { AgentSkill, AgentSkillsResponse } from './agentSkills';

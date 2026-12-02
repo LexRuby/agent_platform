@@ -18,7 +18,7 @@ type Tab = 'mcp' | 'skill' | 'knowledge' | 'artifacts';
 interface Props {
         /** MCP Tab 内容（<McpPanel …/>）。 */
         mcp: ReactNode;
-        /** 技能 Tab 内容（<SkillPanel …/>）。 */
+        /** 技能 Tab 内容（<AgentSkillsPanel …/>，只读浏览）。 */
         skill: ReactNode;
         /** 知识库 Tab 内容（<KnowledgeBasePanel …/>）。 */
         knowledge: ReactNode;
@@ -43,7 +43,9 @@ export function ResourceTabsPanel({
         artifacts,
 }: Props) {
         const { t } = useTranslation();
-        const [tab, setTab] = useState<Tab>('mcp');
+        // 默认展示「技能」而非 MCP（2026-12-02 用户反馈：右侧应先看到
+        // agent 已注册的技能，MCP/知识库/产物按需切换）。
+        const [tab, setTab] = useState<Tab>('skill');
 
         const TABS: { key: Tab; label: string; icon: ReactNode; count: number }[] = [
                 { key: 'mcp', label: 'MCP', icon: <MCPSvg className="size-3.5" />, count: mcpCount },

@@ -31,9 +31,9 @@ import { DeleteDialog } from '@/components/dialog/DeleteDialog';
 import { ArtifactPanel } from '@/components/panel/ArtifactPanel';
 import { KnowledgeBasePanel } from '@/components/panel/KnowledgeBasePanel';
 import { McpPanel } from '@/components/panel/McpPanel';
+import { AgentSkillsPanel } from '@/components/panel/AgentSkillsPanel';
 import { PanelDock, type PanelDescriptor, type PanelKey } from '@/components/panel/PanelDock.tsx';
 import { ResourceTabsPanel } from '@/components/panel/ResourceTabsPanel';
-import { SkillPanel } from '@/components/panel/SkillPanel';
 import { TeamFlowPanel } from '@/components/panel/TeamFlowPanel';
 import { KnowledgeBaseParametersPopover } from '@/components/popover/KnowledgeBaseParametersPopover';
 import { ModelParametersPopover } from '@/components/popover/ModelParametersPopover';
@@ -54,6 +54,7 @@ import {
 } from '@/components/ui/resizable.tsx';
 import { SidebarTrigger } from '@/components/ui/sidebar';
 import { useAgents } from '@/hooks/useAgents';
+import { useAgentSkills } from '@/hooks/useAgentSkills';
 import { useAvailableModels } from '@/hooks/useAvailableModels';
 import { useKnowledgeBaseMiddlewareSchema } from '@/hooks/useKnowledgeBaseMiddlewareSchema';
 import { useKnowledgeBases } from '@/hooks/useKnowledgeBases';
@@ -292,12 +293,12 @@ export function ChatViewport({
 		addMcps,
 		addMcpsFromLibrary,
 		removeMcp,
-		skills,
-		skillsLoading,
-		uploadSkill,
-		addSkillsFromLibrary,
-		removeSkill,
 	} = useWorkspace(agentId, sessionId);
+	const {
+		skills: agentSkills,
+		agentName: agentSkillsName,
+		loading: agentSkillsLoading,
+	} = useAgentSkills(agentId);
 	const { knowledgeBases, loading: knowledgeBasesLoading } = useKnowledgeBases();
 	const { schema: kbMiddlewareSchema } = useKnowledgeBaseMiddlewareSchema();
 
@@ -533,12 +534,10 @@ export function ChatViewport({
 				/>
 			),
 			skill: (
-				<SkillPanel
-					skills={skills}
-					loading={skillsLoading}
-					onUpload={uploadSkill}
-					onAddFromLibrary={addSkillsFromLibrary}
-					onRemove={removeSkill}
+				<AgentSkillsPanel
+					agentName={agentSkillsName}
+					skills={agentSkills}
+					loading={agentSkillsLoading}
 				/>
 			),
 			knowledge: (
@@ -558,11 +557,9 @@ export function ChatViewport({
 			addMcps,
 			addMcpsFromLibrary,
 			removeMcp,
-			skills,
-			skillsLoading,
-			uploadSkill,
-			addSkillsFromLibrary,
-			removeSkill,
+			agentSkills,
+			agentSkillsName,
+			agentSkillsLoading,
 			knowledgeBases,
 			knowledgeBasesLoading,
 			selectedKnowledgeConfig,
@@ -1329,7 +1326,7 @@ export function ChatViewport({
 									artifacts={resourceContent.artifacts}
 									knowledgeActions={knowledgeActions}
 									mcpCount={mcps.length}
-									skillCount={skills.length}
+									skillCount={agentSkills.length}
 									knowledgeCount={
 										selectedKnowledgeConfig?.knowledge_base_ids.length ?? 0
 									}
