@@ -1,0 +1,12 @@
+{
+  "name": "patent-exam-policy",
+  "display_name": "审查政策简报",
+  "description": "给交底用的政策简报：对照国知局近期口径，说明对交底写法/本稿的影响，并提示申请书式。技能进化仅为旁路，默认只改交底包，须另点名才改文件。",
+  "tags": [
+    "审查政策",
+    "国知局",
+    "简报"
+  ],
+  "version": "1.0.0",
+  "author": "agentforge-patent"
+}

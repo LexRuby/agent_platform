@@ -1,0 +1,12 @@
+{
+  "name": "patent-biblio-search",
+  "display_name": "专利著录检索",
+  "description": "专利著录检索：中国专利公布公告（发明人、申请人、分类号、名称、摘要；也可从单图或权利要求生成名称/摘要关键字后查询）；用户点名海外时，用 Google Patents 检索美欧日韩等海外专利。",
+  "tags": [
+    "著录检索",
+    "公布公告",
+    "海外专利"
+  ],
+  "version": "1.0.0",
+  "author": "agentforge-patent"
+}

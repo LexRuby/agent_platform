@@ -1,0 +1,12 @@
+{
+  "name": "patent-distill",
+  "display_name": "专利蒸馏",
+  "description": "专利蒸馏：把多份申请合并成一份文风；按案件从交底与权要的对照抽出权要选择思路。",
+  "tags": [
+    "蒸馏",
+    "文风合并",
+    "权要选择"
+  ],
+  "version": "1.0.0",
+  "author": "agentforge-patent"
+}

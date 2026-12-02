@@ -1,0 +1,12 @@
+{
+  "name": "ai-copyright",
+  "display_name": "AI 著作权/IP",
+  "description": "AI 原生 IP 技能：从 AI 项目代码/论文/文档生成专利申请、软件著作权材料或技术交底书，直接输出 Word 与 PPT；覆盖 7 大 AI 领域、15 套权利要求模板、可专利性检查、创新点挖掘、脱敏、现有技术检索与自检。",
+  "tags": [
+    "AI",
+    "软件著作权",
+    "专利申请"
+  ],
+  "version": "1.0.0",
+  "author": "agentforge-patent"
+}

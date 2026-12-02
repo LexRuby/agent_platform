@@ -1,0 +1,12 @@
+{
+  "name": "patent-oa",
+  "display_name": "审查答复辅助",
+  "description": "审查答复辅助：审查意见问答与草稿；库薄时引导案例入库。须显式触发。",
+  "tags": [
+    "审查意见",
+    "答复",
+    "OA"
+  ],
+  "version": "1.0.0",
+  "author": "agentforge-patent"
+}

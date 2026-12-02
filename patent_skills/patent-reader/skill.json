@@ -1,0 +1,12 @@
+{
+  "name": "patent-reader",
+  "display_name": "专利解读",
+  "description": "专利通俗解读：中国或海外（美欧日韩等）公开号 / PDF 成通俗笔记、图谱与 Obsidian 入库。",
+  "tags": [
+    "解读",
+    "公开号",
+    "PDF"
+  ],
+  "version": "1.0.0",
+  "author": "agentforge-patent"
+}
