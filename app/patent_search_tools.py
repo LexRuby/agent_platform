@@ -40,6 +40,80 @@ _DEFAULT_TOOL_NAMES = (
     "search_journals",
 )
 
+# search_patents / search_by_principle 返回的每条专利含 90+ 字段（scies_dict、
+# desc_detail、claimsIndList 等正文级大字段），整篇灌回会把单轮上下文撑到几十万
+# token，拖慢并推高成本。写作智能体检索只需标题/摘要/技术语义句/背景原文等初筛
+# 证据，正文与权利要求原文由 get_patent_details 按需精确取。这里只保留写作相关
+# 的轻量字段，把检索结果体量降低约一个数量级。
+_SEARCH_KEEP_FIELDS = {
+    "pubid",
+    "title",
+    "abst",
+    "tech_field_sent",
+    "tech_problem_sent",
+    "tech_method_sent",
+    "tech_performance_sent",
+    "desc_background",
+    "applicantFirst",
+    "pubDate",
+    "appYear",
+    "mainIpc",
+    "ipcList",
+    "eff_1",
+    "eff_2",
+    "eff_3",
+    "patType",
+    "country",
+}
+
+
+def _trim_patent_list(payload: dict) -> dict:
+    """把检索命中的专利列表裁剪到写作相关的轻量字段，控制上下文体量。"""
+    if not isinstance(payload, dict):
+        return payload
+    data = payload.get("data")
+    if not isinstance(data, list):
+        return payload
+    trimmed = []
+    for patent in data:
+        if not isinstance(patent, dict):
+            trimmed.append(patent)
+            continue
+        trimmed.append({k: patent[k] for k in patent if k in _SEARCH_KEEP_FIELDS})
+    return {**payload, "data": trimmed}
+
+
+# 后端 get_patent_details 不按 data_source 过滤，整篇返回 90+ 字段（desc_detail、
+# scies_dict 等正文级大字段）。这里按调用方显式请求的字段裁剪，把别名映射到后端
+# 真实字段名（如 "claims" → "claimsIndList"），仅保留 pubid + 请求字段。
+_DETAIL_FIELD_ALIASES = {
+    "claims": "claimsIndList",
+    "claim": "claimsIndList",
+    "abstract": "abst",
+    "background": "desc_background",
+    "detail": "desc_detail",
+}
+
+
+def _trim_detail_patents(payload: dict, requested_fields: set[str] | None) -> dict:
+    """把专利详情列表裁剪到调用方请求的字段 + pubid。"""
+    if not isinstance(payload, dict) or not requested_fields:
+        return payload
+    data = payload.get("data")
+    patents = data.get("patents") if isinstance(data, dict) else None
+    if not isinstance(patents, list):
+        return payload
+    keep = {"pubid"} | {
+        _DETAIL_FIELD_ALIASES.get(field, field) for field in requested_fields
+    }
+    trimmed = []
+    for patent in patents:
+        if not isinstance(patent, dict):
+            trimmed.append(patent)
+            continue
+        trimmed.append({k: patent[k] for k in patent if k in keep})
+    return {**payload, "data": {**data, "patents": trimmed}}
+
 
 def _tool_specs() -> dict[str, dict]:
     return {tool["name"]: tool for tool in load_tools(_REGISTRY_PATH)}
@@ -73,6 +147,7 @@ class PatentRegistrySearchTool(ToolBase):
         )
 
     async def call(self, **kwargs: Any) -> ToolChunk:
+        detail_fields: set[str] | None = None
         if self.name == "search_patents":
             payload = await call_backend(self._spec, kwargs)
             data = payload.get("data") if isinstance(payload, dict) else None
@@ -87,6 +162,7 @@ class PatentRegistrySearchTool(ToolBase):
             async with self._detail_lock:
                 normalized = normalize_backend_arguments(self.name, kwargs)
                 requested_fields = set(normalized["data_source"])
+                detail_fields = requested_fields
                 source = str(normalized.get("patent_source") or "")
                 requested_ids = [str(item) for item in normalized["pubids"]]
                 cached, missing = self._split_cached_details(
@@ -137,6 +213,10 @@ class PatentRegistrySearchTool(ToolBase):
                         )
         else:
             payload = await call_backend(self._spec, kwargs)
+        if self.name in ("search_patents", "search_by_principle"):
+            payload = _trim_patent_list(payload)
+        elif self.name == "get_patent_details":
+            payload = _trim_detail_patents(payload, detail_fields)
         text = json.dumps(payload, ensure_ascii=False)
         return ToolChunk(content=[TextBlock(text=text)])
 
