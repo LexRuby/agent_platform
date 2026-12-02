@@ -1,0 +1,159 @@
+"""agent 级技能注册与查看（app/agent_skills.py）测试。"""
+
+import asyncio
+import json
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from app import agent_skills as ask
+from app.agent_skills import (
+    PATENT_SKILL_ASSIGNMENTS,
+    _builtin_skills,
+    _read_registered_skill,
+    _strip_frontmatter,
+)
+
+
+@dataclass
+class _AgentData:
+    name: str
+    system_prompt: str
+
+
+@dataclass
+class _Record:
+    data: _AgentData
+
+
+class _Storage:
+    def __init__(self, agent=None):
+        self.agent = agent
+
+    async def get_agent(self, user_id, agent_id):
+        return self.agent
+
+
+def _prompt(marker: str | None) -> str:
+    return marker or "普通助手"
+
+
+# ---------------------------------------------------------------- frontmatter
+
+class TestStripFrontmatter:
+    def test_removes_frontmatter(self):
+        md = "---\nname: x\ndescription: d\n---\n\n# 正文\n内容"
+        assert _strip_frontmatter(md) == "# 正文\n内容"
+
+    def test_no_frontmatter_passthrough(self):
+        assert _strip_frontmatter("# 纯正文") == "# 纯正文"
+
+
+# ---------------------------------------------------------------- 技能包读取
+
+class TestReadRegisteredSkill:
+    def test_reads_card_and_markdown(self):
+        skill = _read_registered_skill("patent-disclosure")
+        assert skill is not None
+        assert skill.name == "交底书撰写"
+        assert skill.description
+        assert skill.markdown and "frontmatter" not in skill.markdown[:20]
+        assert skill.source == "registered"
+
+    def test_unknown_skill_returns_none(self):
+        assert _read_registered_skill("不存在的技能") is None
+
+
+# ---------------------------------------------------------------- 分配配置
+
+class TestAssignments:
+    def test_all_agents_have_assignments(self):
+        assert set(PATENT_SKILL_ASSIGNMENTS) == {
+            "专利撰写主理人",
+            "专利技术信息提取智能体",
+            "专利技术方案分析智能体",
+            "专利权利要求智能体",
+            "专利说明书摘要智能体",
+            "专利发明内容智能体",
+            "专利具体实施方式智能体",
+            "专利背景技术智能体",
+        }
+
+    def test_every_assigned_skill_exists_on_disk(self):
+        """分配引用的技能 id 都必须在 patent_skills/ 里真实存在。"""
+        for agent, ids in PATENT_SKILL_ASSIGNMENTS.items():
+            for skill_id in ids:
+                assert (ask._PATENT_SKILLS_DIR / skill_id / "skill.json").exists(), (
+                    f"{agent} 分配的 {skill_id} 缺 skill.json"
+                )
+
+    def test_a_skill_can_be_shared_across_agents(self):
+        """同一技能可分配给多个 agent（核心约束）。"""
+        owners = set()
+        for agent, ids in PATENT_SKILL_ASSIGNMENTS.items():
+            if "patent-disclosure" in ids:
+                owners.add(agent)
+        assert len(owners) > 1
+
+
+# ---------------------------------------------------------------- 内置能力
+
+class TestBuiltinSkills:
+    def test_patent_drafting_gets_search_and_quality(self):
+        skills = _builtin_skills(
+            ask.PATENT_AGENT_PROFILE_MARKER,
+        )
+        ids = [s.id for s in skills]
+        assert "SolidifySkill" in ids
+        assert {"search_patents", "get_patent_details", "search_journals"} <= set(ids)
+        assert any("validate_claim_structure" == s.id for s in skills)
+        assert all(s.source == "builtin" for s in skills)
+
+    def test_regular_agent_only_solidify(self):
+        skills = _builtin_skills("普通助手")
+        assert [s.id for s in skills] == ["SolidifySkill"]
+
+    def test_analysis_agent_gets_web_search(self):
+        skills = _builtin_skills(ask.PATENT_ANALYSIS_PROFILE_MARKER)
+        assert "anysearch_search" in [s.id for s in skills]
+
+
+# ---------------------------------------------------------------- 端点
+
+class TestEndpoint:
+    def test_returns_registered_and_builtin(self):
+        storage = _Storage(
+            _Record(_AgentData("专利权利要求智能体", ask.PATENT_AGENT_PROFILE_MARKER)),
+        )
+        ask.init_agent_skills(storage)
+        resp = asyncio.run(
+            ask.get_agent_skills(agent_id="a1", x_user_id="u1"),
+        )
+        assert resp.agent_name == "专利权利要求智能体"
+        registered = [s for s in resp.skills if s.source == "registered"]
+        builtin = [s for s in resp.skills if s.source == "builtin"]
+        # 注册：patent-application / patent-chart / patent-disclosure
+        assert {s.id for s in registered} == {
+            "patent-application", "patent-chart", "patent-disclosure",
+        }
+        assert "SolidifySkill" in {s.id for s in builtin}
+        assert "search_patents" in {s.id for s in builtin}
+
+    def test_regular_agent_has_no_registered_skills(self):
+        storage = _Storage(_Record(_AgentData("普通小A", "普通助手")))
+        ask.init_agent_skills(storage)
+        resp = asyncio.run(ask.get_agent_skills(agent_id="a2", x_user_id="u1"))
+        assert [s for s in resp.skills if s.source == "registered"] == []
+        assert [s.id for s in resp.skills] == ["SolidifySkill"]
+
+    def test_missing_agent_404(self):
+        ask.init_agent_skills(_Storage(None))
+        from fastapi import HTTPException
+
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(ask.get_agent_skills(agent_id="nope", x_user_id="u1"))
+        assert exc.value.status_code == 404

@@ -42,6 +42,7 @@ from app.agent_capabilities import (
     agent_capabilities_router,
     init_agent_capabilities,
 )
+from app.agent_skills import agent_skills_router, init_agent_skills
 from app.agent_type import AgentTypeMiddleware
 from app.agent_group import AgentGroupMiddleware, agent_group_router
 from app.account_workspace import AccountWorkspaceManager
@@ -200,6 +201,8 @@ app.include_router(agent_share_router)
 app.include_router(agent_share_mcp_router)
 init_agent_capabilities(storage)
 app.include_router(agent_capabilities_router)
+init_agent_skills(storage)
+app.include_router(agent_skills_router)
 app.include_router(patent_observations_router)
 
 # 会话流程控制：任意位置重新对话（truncate）/ 流程重启（restart）/
