@@ -18,6 +18,7 @@ from app.prompt_templates import list_prompt_templates
 
 
 PATENT_AGENT_NAMES = (
+    "专利撰写主理人",
     "专利说明书摘要智能体",
     "专利权利要求智能体",
     "专利背景技术智能体",
@@ -26,6 +27,11 @@ PATENT_AGENT_NAMES = (
     "专利技术信息提取智能体",
     "专利技术方案分析智能体",
 )
+
+# 历史遗留：背景技术 + 发明内容曾合并为一个 agent（「专利背景与发明内容
+# 智能体」）。拆分回两个独立小A 后，该合并 agent 应被删除。
+DEPRECATED_PATENT_AGENT_NAMES = ("专利背景与发明内容智能体",)
+
 USERS_DIR = BASE_DIR / "data" / "users"
 
 
@@ -69,6 +75,12 @@ async def install(users: list[str], host: str, port: int, dry_run: bool) -> int:
                     unchanged += 1
             mode = "预演" if dry_run else "完成"
             print(f"{user}: {mode}，新增 {created}，更新 {updated}，未变化 {unchanged}")
+            for deprecated_name in DEPRECATED_PATENT_AGENT_NAMES:
+                record = existing.get(deprecated_name)
+                if record is not None:
+                    if not dry_run:
+                        await storage.delete_agent(user, record.id)
+                    print(f"{user}: 删除已拆分的旧 agent「{deprecated_name}」")
     return 1 if missing_users else 0
 
 

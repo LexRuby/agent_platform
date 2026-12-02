@@ -110,7 +110,9 @@ async def run_one(
         started.raise_for_status()
 
         messages = {}
-        for _ in range(60):
+        # 重型写作智能体（具体实施方式、背景与发明内容）要跑完整检索+2 次
+        # 质量检查+长文输出，单轮可达 5 分钟以上，轮询窗口放宽到 10 分钟。
+        for _ in range(120):
             await asyncio.sleep(5)
             messages = (await client.get(
                 f"{BASE}/sessions/{session_id}/messages",

@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 from pathlib import Path
@@ -38,7 +39,14 @@ _BASE_DIR = Path(__file__).resolve().parent.parent
 _PATENT_SKILLS_DIR = _BASE_DIR / "patent_skills"
 
 # agent 名 → 技能 id 列表（一个技能可分配给多个 agent）。
-# 分配依据：专利写作流水线各阶段职责（见 2026-12-02 分配说明）。
+# 分配依据：专利写作流水线各阶段职责。
+#
+# 注意：只分配「小而聚焦」的技能（单个 SKILL.md 几十 KB 以内）。全流程
+# 大技能包（mechanical-patent-writer 224KB、chemistry-patent-writer 103KB、
+# ai-copyright 46KB）是整本方法论参考，Skill 工具一读就整篇灌进上下文，
+# 会直接拖垮一轮（实测具体实施方式智能体读 224KB 机械包 5 分钟超时）。
+# 这些大包保留在 patent_skills/ 里但不派给写作小A，写作小A 的详细方法
+# 已写在各自 prompt_templates 里。
 PATENT_SKILL_ASSIGNMENTS: dict[str, list[str]] = {
     "专利撰写主理人": [
         "patent-disclosure",
@@ -46,7 +54,6 @@ PATENT_SKILL_ASSIGNMENTS: dict[str, list[str]] = {
         "patent-docket",
         "patent-distill",
         "patent-exam-policy",
-        "ai-copyright",
     ],
     "专利技术信息提取智能体": [
         "patent-disclosure",
@@ -70,12 +77,10 @@ PATENT_SKILL_ASSIGNMENTS: dict[str, list[str]] = {
     ],
     "专利发明内容智能体": [
         "patent-application",
-        "chemistry-patent-writer",
         "patent-disclosure",
     ],
     "专利具体实施方式智能体": [
         "patent-application",
-        "mechanical-patent-writer",
         "patent-disclosure",
     ],
     "专利背景技术智能体": [
@@ -85,7 +90,89 @@ PATENT_SKILL_ASSIGNMENTS: dict[str, list[str]] = {
     ],
 }
 
+# 全部专利技能目录 id（含未被分配的 patent-oa 等）。用于在
+# list_skills 里把「专利技能」与「技能中心/固化的其他技能」区分开，
+# 按 agent 只暴露其分配的专利技能，避免无关技能挤占上下文、分散注意力。
+PATENT_SKILL_IDS: frozenset[str] = frozenset(
+    p.name for p in _PATENT_SKILLS_DIR.iterdir() if p.is_dir()
+)
+
 _FRONTMATTER_RE = re.compile(r"^---\n.*?\n---\n?", re.DOTALL)
+
+
+@functools.lru_cache(maxsize=None)
+def _runtime_skill_name(skill_id: str) -> str:
+    """SKILL.md frontmatter 的 ``name``（运行时 Skill 工具可见名）。
+
+    与目录 id 不同（如 chemistry-patent-writer → patent-writer），
+    agent 用 Skill 工具读全文时填的是这个名字。解析失败回退目录 id。
+    """
+    doc_path = _PATENT_SKILLS_DIR / skill_id / "SKILL.md"
+    try:
+        import frontmatter
+
+        meta = frontmatter.loads(doc_path.read_text(encoding="utf-8"))
+        name = meta.get("name")
+        if name:
+            return str(name)
+    except Exception:  # noqa: BLE001 — 解析失败按目录 id 兜底
+        pass
+    return skill_id
+
+
+def patent_skill_directive(agent_name: str | None) -> str:
+    """给 agent 生成「你的专属技能」运行时注入段。
+
+    返回空串表示该 agent 无专利技能分配。内容只列 name/description
+    （渐进式披露），并指引用 Skill 工具按需读全文。
+    """
+    if not agent_name:
+        return ""
+    ids = PATENT_SKILL_ASSIGNMENTS.get(agent_name)
+    if not ids:
+        return ""
+    lines: list[str] = []
+    for skill_id in ids:
+        card = _read_registered_skill(skill_id)
+        if card is None:
+            continue
+        lines.append(f"- {card.name}（Skill 名：`{_runtime_skill_name(skill_id)}`）：{card.description}")
+    if not lines:
+        return ""
+    return (
+        "\n\n## 你的专属技能（专利写作）\n"
+        "系统已为你装配以下与岗位职责一一对应的专属技能。开始任务前，"
+        "先用 `Skill` 工具读取与当前任务相关的技能全文（填入上面标注的 "
+        "Skill 名），并严格遵循其中的方法论、步骤与模板，不要凭记忆即兴发挥；"
+        "与当前任务无关的技能无需读取，以免浪费步骤：\n" + "\n".join(lines)
+    )
+
+
+_PATENT_SKILL_DIRECTIVE_MARKER = "## 你的专属技能（专利写作）"
+
+
+def filter_agent_skills(skills: list, agent_name: str | None) -> list:
+    """按 agent 名过滤技能清单（供 workspace.list_skills 调用）。
+
+    - 非专利技能（技能中心安装 / SolidifySkill 固化的）一律保留；
+    - 专利技能只保留分配给该 agent 的那几个，避免 13 个全暴露造成
+      <agent-skills> 上下文噪音、分散注意力；
+    - ``agent_name`` 无法解析时返回原清单（向后兼容，不过滤）。
+    """
+    if not agent_name:
+        return skills
+    ids = PATENT_SKILL_ASSIGNMENTS.get(agent_name)
+    if ids is None:
+        # 非专利 agent：不暴露任何专利技能（seed 全量灌进分区，但只
+        # 在清单层面过滤，不影响其他技能）。
+        allowed: set[str] = set()
+    else:
+        allowed = {_runtime_skill_name(sid) for sid in ids}
+    all_patent = {_runtime_skill_name(sid) for sid in PATENT_SKILL_IDS}
+    return [
+        s for s in skills
+        if s.name not in all_patent or s.name in allowed
+    ]
 
 
 class AgentSkill(BaseModel):
@@ -251,3 +338,69 @@ async def get_agent_skills(
         skills=skills,
         notes=["按 agent 名称匹配分配；仅浏览，不支持编辑。"],
     )
+
+
+# ── 运行时技能指令注入 ──────────────────────────────────────────────
+#
+# 技能包 seed 到工作区后，<agent-skills> 清单只列 name+description，agent
+# 未必会主动读。这里在 ChatService 组装 Agent 的最后一环，按 agent 名把
+# 「你的专属技能」指令注入 system_prompt（幂等、不污染存储的提示词原文），
+# 让每个专利小A明确知道自己有哪些技能、该用 Skill 工具读哪个。
+# 与 skill_solidify.patch_runtime_sop 同理，必须在 create_app **之前**
+# 包装，否则 ChatService.__init__ 固化的类引用不会生效。
+
+def apply_patent_skill_directive(
+    system_prompt: str | None,
+    agent_name: str | None,
+) -> str | None:
+    """纯函数：无专属技能分配或已注入则原样返回；否则追加技能指令段。"""
+    if not system_prompt:
+        return system_prompt
+    if _PATENT_SKILL_DIRECTIVE_MARKER in system_prompt:
+        return system_prompt
+    directive = patent_skill_directive(agent_name)
+    if not directive:
+        return system_prompt
+    return system_prompt.rstrip() + directive
+
+
+_patent_skill_agent_cls = None
+
+
+def patch_runtime_patent_skills(base_cls: type | None = None) -> type | None:
+    """包装挂载点为按 agent 名注入专利技能指令的薄包装类。
+
+    与 patch_runtime_sop 相同的挂载语义：``base_cls=None`` 时 patch
+    官方 ``_chat.Agent``；显式传入时包装并返回（create_app 用
+    ``custom_agent_cls=`` 的部署必须走这条）。幂等。
+    """
+    if base_cls is None:
+        from agentscope.app._service import _chat
+
+        if getattr(_chat.Agent, "_agentforge_patent_skill_injected", False):
+            return _chat.Agent
+        target = _chat.Agent
+    else:
+        if getattr(base_cls, "_agentforge_patent_skill_injected", False):
+            return base_cls
+        target = base_cls
+
+    class PatentSkillAgent(target):
+        """按 agent 名追加「你的专属技能」指令（幂等）。"""
+
+        _agentforge_patent_skill_injected = True
+
+        def __init__(self, *, name=None, system_prompt=None, **kwargs):
+            super().__init__(
+                name=name,
+                system_prompt=apply_patent_skill_directive(system_prompt, name),
+                **kwargs,
+            )
+
+    if base_cls is None:
+        from agentscope.app._service import _chat
+
+        _chat.Agent = PatentSkillAgent  # type: ignore[assignment]
+    global _patent_skill_agent_cls  # noqa: PLW0603
+    _patent_skill_agent_cls = PatentSkillAgent
+    return PatentSkillAgent

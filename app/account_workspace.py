@@ -17,6 +17,7 @@ import time
 from agentscope.app.workspace_manager import IsolationPolicy, LocalWorkspaceManager
 from agentscope.workspace import LocalWorkspace
 
+from app.agent_skills import filter_agent_skills
 from app.workspace_tools import WorkspaceLocalBackend, build_workspace_tools
 
 
@@ -28,14 +29,35 @@ def _safe_component(value: str) -> str:
 
 
 class AgentForgeLocalWorkspace(LocalWorkspace):
-    """Local workspace whose agent-facing tools expose relative paths only."""
+    """Local workspace whose agent-facing tools expose relative paths only.
 
-    def __init__(self, **kwargs):
+    Also filters skills by the owning agent's assignment (see
+    :func:`app.agent_skills.filter_agent_skills`), so a patent agent only
+    sees its assigned skills instead of all 13 seeds.
+    """
+
+    def __init__(self, *, user_id: str | None = None, storage=None, **kwargs):
         super().__init__(**kwargs)
         self._backend = WorkspaceLocalBackend()
+        self._user_id = user_id
+        self._storage = storage
 
     async def list_tools(self):
         return build_workspace_tools(self.workdir, self.get_backend())
+
+    async def list_skills(self, *, agent_id: str | None = None):
+        skills = await super().list_skills(agent_id=agent_id)
+        return filter_agent_skills(skills, await self._agent_name(agent_id))
+
+    async def _agent_name(self, agent_id: str | None) -> str | None:
+        """agent_id → 名字；解析失败返回 None（不过滤）。"""
+        if not self._storage or not self._user_id or not agent_id:
+            return None
+        try:
+            agent = await self._storage.get_agent(self._user_id, agent_id)
+        except Exception:  # noqa: BLE001 — storage 异常按无法解析处理
+            return None
+        return getattr(getattr(agent, "data", None), "name", None)
 
 
 class AccountWorkspaceManager(LocalWorkspaceManager):
@@ -125,6 +147,8 @@ class AccountWorkspaceManager(LocalWorkspaceManager):
                 workdir=workdir,
                 default_mcps=self._default_mcps,
                 skill_paths=self._skill_paths,
+                user_id=user_id,
+                storage=self._storage,
             )
             await workspace.initialize()
             self._cache[cache_key] = (workspace, time.monotonic())

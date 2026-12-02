@@ -42,7 +42,11 @@ from app.agent_capabilities import (
     agent_capabilities_router,
     init_agent_capabilities,
 )
-from app.agent_skills import agent_skills_router, init_agent_skills
+from app.agent_skills import (
+    agent_skills_router,
+    init_agent_skills,
+    patch_runtime_patent_skills,
+)
 from app.agent_type import AgentTypeMiddleware
 from app.agent_group import AgentGroupMiddleware, agent_group_router
 from app.account_workspace import AccountWorkspaceManager
@@ -115,6 +119,7 @@ setup_observability(
     os.environ.get("AGENTFORGE_OTLP_METRICS_ENDPOINT", ""),
 )
 _runtime_agent_cls = patch_runtime_sop(ContextPolicyAgent)
+_runtime_agent_cls = patch_runtime_patent_skills(_runtime_agent_cls)
 _runtime_agent_cls = patch_runtime_observability(_runtime_agent_cls)
 
 
