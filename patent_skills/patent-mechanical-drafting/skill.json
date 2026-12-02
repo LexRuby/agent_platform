@@ -1,0 +1,15 @@
+{
+  "name": "patent-mechanical-drafting",
+  "display_name": "机械结构撰写",
+  "description": "机械领域专属撰写能力：结构特征限定（实用新型仅关注结构）、部件描述五要素法、工作流程描述、三维实施例法、发明与实用新型双类型。当方案属于机械/结构/传动/控制方向时按此领域能力撰写。",
+  "tags": [
+    "机械",
+    "结构",
+    "传动",
+    "控制",
+    "实用新型"
+  ],
+  "domain": "mechanical",
+  "version": "1.0.0",
+  "author": "agentforge-patent"
+}

@@ -1,0 +1,15 @@
+{
+  "name": "patent-chemistry-drafting",
+  "display_name": "化学组合物撰写",
+  "description": "化学领域专属撰写能力：开放式/封闭式权利要求、组分含量数学约束（配比之和=100%）、实验数据充分性、三维度法实施例、缺一法对比例、实验例设计。当方案属于化学/材料/化妆品/精细化工方向时按此领域能力撰写。",
+  "tags": [
+    "化学",
+    "组合物",
+    "配比",
+    "化妆品",
+    "精细化工"
+  ],
+  "domain": "chemistry",
+  "version": "1.0.0",
+  "author": "agentforge-patent"
+}

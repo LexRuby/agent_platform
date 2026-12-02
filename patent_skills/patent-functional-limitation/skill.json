@@ -1,0 +1,14 @@
+{
+  "name": "patent-functional-limitation",
+  "display_name": "功能性限定审查",
+  "description": "机械领域最高频驳回点专项审查：识别结构限定/功能性限定，对功能性限定走'是否无法用结构表达→转化为结构限定→混合限定'审查流程，附常见功能性限定→结构限定转化对照表。",
+  "tags": [
+    "功能性限定",
+    "结构限定",
+    "权利要求",
+    "机械",
+    "审查"
+  ],
+  "version": "1.0.0",
+  "author": "agentforge-patent"
+}
