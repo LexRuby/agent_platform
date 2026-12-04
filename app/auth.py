@@ -28,6 +28,8 @@ import redis.asyncio as aioredis
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
 
+from .usage_metering import USAGE_SOURCE_PLATFORM, usage_source
+
 REDIS_HOST = os.environ.get("AGENTFORGE_REDIS_HOST", "localhost")
 REDIS_PORT = int(os.environ.get("AGENTFORGE_REDIS_PORT", "6379"))
 USERS_DIR = Path(os.environ.get("AGENTFORGE_USERS_DIR", "data/users"))
@@ -190,68 +192,55 @@ async def _active_mcp_token_records(username: str) -> dict[str, dict]:
     return records
 
 
-async def create_scoped_mcp_token(username: str, published_id: str) -> str:
-    """签发高熵 scoped token；同账号同发布物仅保留一个，Redis 不存明文。"""
-    redis = _redis()
-    records = await _active_mcp_token_records(username)
-    old = [
-        digest for digest, record in records.items()
-        if record.get("published_id") == published_id
-    ]
+async def create_account_api_key(username: str) -> str:
+    """签发账户级 API Key；同一账号可同时保留多个有效 Key。"""
     token = MCP_TOKEN_VALUE_PREFIX + secrets.token_urlsafe(32)
     digest = _mcp_token_hash(token)
     record = {
         "user": username,
-        "published_id": published_id,
         "created_at": datetime.now(timezone.utc).isoformat(),
+        "token": token,
     }
-    async with redis.pipeline(transaction=True) as pipe:
-        if old:
-            pipe.srem(MCP_TOKEN_USER_PREFIX + username, *old)
-            for old_digest in old:
-                pipe.delete(MCP_TOKEN_PREFIX + old_digest)
+    async with _redis().pipeline(transaction=True) as pipe:
         pipe.set(MCP_TOKEN_PREFIX + digest, json.dumps(record))
         pipe.sadd(MCP_TOKEN_USER_PREFIX + username, digest)
         await pipe.execute()
     return token
 
 
-async def revoke_published_mcp_tokens(
-    published_id: str,
-    redis: aioredis.Redis | None = None,
-) -> int:
-    """吊销绑定发布物的全部 token，并同步移除各用户摘要索引。
-
-    ``redis`` 允许删除级联复用其注入的 storage client，避免另开连接，
-    并确保共享索引与 token 在同一 Redis/事件循环中完成补偿。
-    """
-    redis = redis or _redis()
-    revoked: list[tuple[str, str]] = []
-    invalid: list[str] = []
-    async for key in redis.scan_iter(match=MCP_TOKEN_PREFIX + "*"):
-        raw = await redis.get(key)
-        try:
-            record = json.loads(raw) if raw else None
-        except (TypeError, ValueError):
-            record = None
-        digest = key[len(MCP_TOKEN_PREFIX):]
-        if not isinstance(record, dict):
-            invalid.append(digest)
-        elif record.get("published_id") == published_id:
-            revoked.append((digest, record.get("user") or ""))
-    if revoked or invalid:
-        async with redis.pipeline(transaction=True) as pipe:
-            for digest, username in revoked:
-                pipe.delete(MCP_TOKEN_PREFIX + digest)
-                if username:
-                    pipe.srem(MCP_TOKEN_USER_PREFIX + username, digest)
-            for digest in invalid:
-                pipe.delete(MCP_TOKEN_PREFIX + digest)
-            await pipe.execute()
-    return len(revoked)
+async def get_or_create_account_api_key(username: str) -> str:
+    """复用可读取的账户级 Key；没有可用 Key 时才签发。"""
+    records = await _active_mcp_token_records(username)
+    readable = [
+        record for record in records.values()
+        if isinstance(record.get("token"), str) and record["token"]
+    ]
+    if readable:
+        readable.sort(key=lambda record: record.get("created_at") or "", reverse=True)
+        return readable[0]["token"]
+    return await create_account_api_key(username)
 
 
-async def resolve_scoped_mcp_token(token: str, published_id: str) -> str | None:
+async def revoke_account_api_key(username: str, digest: str) -> bool:
+    """吊销当前账号的单个 API Key；不得跨账号删除。"""
+    redis = _redis()
+    key = MCP_TOKEN_PREFIX + digest
+    raw = await redis.get(key)
+    try:
+        record = json.loads(raw) if raw else None
+    except (TypeError, ValueError):
+        record = None
+    if not isinstance(record, dict) or record.get("user") != username:
+        return False
+    async with redis.pipeline(transaction=True) as pipe:
+        pipe.delete(key)
+        pipe.srem(MCP_TOKEN_USER_PREFIX + username, digest)
+        await pipe.execute()
+    return True
+
+
+async def resolve_account_api_key(token: str) -> str | None:
+    """解析账户身份；目标发布物权限由业务端点单独校验。"""
     if not token.startswith(MCP_TOKEN_VALUE_PREFIX):
         return None
     raw = await _redis().get(MCP_TOKEN_PREFIX + _mcp_token_hash(token))
@@ -261,7 +250,7 @@ async def resolve_scoped_mcp_token(token: str, published_id: str) -> str | None:
         record = json.loads(raw)
     except (TypeError, ValueError):
         return None
-    if record.get("published_id") != published_id:
+    if not isinstance(record, dict):
         return None
     return record.get("user") or None
 
@@ -305,10 +294,18 @@ class AuthMiddleware:
             len(mcp_parts) == 4 and mcp_parts[1:3] == ["agent-share", "mcp"]
             and bool(mcp_parts[3])
         )
-        username = await self._session_user(
-            scope,
-            allow_mcp=is_mcp_protocol,
-            published_id=mcp_parts[3] if is_mcp_protocol else "",
+        # 发布物直调端点（含可选 /vN 版本路径）同 MCP 走账户级
+        # Bearer API Key；/config 子路径仍走 cookie。
+        is_chat_api = (
+            len(mcp_parts) == 4 and mcp_parts[1:3] == ["agent-share", "chat"]
+            and bool(mcp_parts[3])
+        ) or (
+            len(mcp_parts) == 5 and mcp_parts[1:3] == ["agent-share", "chat"]
+            and bool(mcp_parts[3]) and mcp_parts[4].startswith("v")
+        )
+        allow_bearer = is_mcp_protocol or is_chat_api
+        username, source = await self._session_user(
+            scope, allow_mcp=allow_bearer,
         )
         if username is None:
             # 浏览器导航（GET + Accept: text/html）一律 307 → /login：
@@ -334,32 +331,40 @@ class AuthMiddleware:
         ]
         headers.append((b"x-user-id", username.encode()))
         scope["headers"] = headers
-        await self.app(scope, receive, send)
+        source_token = usage_source.set(source)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            usage_source.reset(source_token)
 
     async def _session_user(
-        self, scope, *, allow_mcp: bool = False, published_id: str = "",
-    ) -> str | None:
+        self, scope, *, allow_mcp: bool = False,
+    ) -> tuple[str | None, str]:
         if allow_mcp:
             for key, value in scope.get("headers", []):
                 if key != b"authorization":
                     continue
                 scheme, _, credential = value.decode("latin-1").partition(" ")
                 if scheme.lower() == "bearer" and credential:
-                    return await resolve_scoped_mcp_token(
-                        credential, published_id,
+                    username = await resolve_account_api_key(credential)
+                    source = (
+                        _mcp_token_hash(credential)
+                        if username
+                        else USAGE_SOURCE_PLATFORM
                     )
+                    return username, source
                 if scheme.lower() != "basic" or not credential:
-                    return None
+                    return None, USAGE_SOURCE_PLATFORM
                 try:
                     decoded = base64.b64decode(
                         credential, validate=True,
                     ).decode("utf-8")
                 except (binascii.Error, UnicodeDecodeError):
-                    return None
+                    return None, USAGE_SOURCE_PLATFORM
                 username, sep, password = decoded.partition(":")
                 if sep and _check_password(username, password):
-                    return username
-                return None
+                    return username, USAGE_SOURCE_PLATFORM
+                return None, USAGE_SOURCE_PLATFORM
 
         cookies = {}
         for key, value in scope.get("headers", []):
@@ -369,14 +374,14 @@ class AuthMiddleware:
                     cookies[name] = val
         token = cookies.get(SESSION_COOKIE)
         if not token:
-            return None
+            return None, USAGE_SOURCE_PLATFORM
         r = _redis()
         username = await r.get(SESS_PREFIX + token)
         if username is None:
-            return None
+            return None, USAGE_SOURCE_PLATFORM
         # 滑动续期
         await r.expire(SESS_PREFIX + token, SESSION_TTL)
-        return username
+        return username, USAGE_SOURCE_PLATFORM
 
 
 async def _send_unauthorized(send) -> None:

@@ -4,6 +4,7 @@ import html
 import json
 import re
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from typing import Any
 
@@ -12,7 +13,7 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
 
 from .agent_share import _load_share, _PUBMETA_KEY
-from .auth import create_scoped_mcp_token, require_cookie_user
+from .auth import get_or_create_account_api_key, require_cookie_user
 
 PROTOCOL_VERSION = "2025-03-26"
 _RUN_KEY = "agentforge:share:mcp-run:{user}:{published_id}:{run_id}"
@@ -260,7 +261,14 @@ async def _recent_model(storage: Any, user: str) -> dict | None:
     return (records[0].get("config") or {}).get("chat_model_config") if records else None
 
 
-async def _run_task(storage: Any, caller: str, published_id: str, args: dict) -> dict:
+async def _run_task(
+    storage: Any,
+    caller: str,
+    published_id: str,
+    args: dict,
+    *,
+    before_start: Callable[[str], Awaitable[None]] | None = None,
+) -> dict:
     task = args.get("task")
     if not isinstance(task, str) or not task.strip():
         raise ValueError("task 必须是非空字符串")
@@ -283,6 +291,9 @@ async def _run_task(storage: Any, caller: str, published_id: str, args: dict) ->
         if response.status_code not in (200, 201):
             raise ValueError(f"创建会话失败: HTTP {response.status_code}")
         session_id = response.json()["session_id"]
+
+    if before_start is not None:
+        await before_start(session_id)
 
     run_id = uuid.uuid4().hex
     created_at = datetime.now(timezone.utc).isoformat()
@@ -483,7 +494,7 @@ def _config_name(value: str, published_id: str) -> str:
 async def create_published_agent_mcp_config(
     published_id: str, request: Request,
 ) -> dict:
-    """Cookie 登录用户为有权访问的发布物签发独立 scoped token。"""
+    """Cookie 登录用户复用或签发账户级 API Key，并返回发布物 MCP 配置。"""
     caller = await require_cookie_user(request)
     publication = await _publication(
         request.app.state.storage, caller, published_id,
@@ -496,7 +507,7 @@ async def create_published_agent_mcp_config(
     endpoint = str(request.base_url).rstrip(
         "/",
     ) + f"/agent-share/mcp/{published_id}"
-    token = await create_scoped_mcp_token(caller, published_id)
+    token = await get_or_create_account_api_key(caller)
     name = _config_name(meta.get("display_name") or "", published_id)
     config = {
         "mcpServers": {

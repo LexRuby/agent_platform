@@ -355,7 +355,7 @@ class TestPublishedAgentMCP:
             "/agent-share/mcp/pub1", auth=("carol", "pw"),
         ).status_code == 404
 
-    def test_scoped_bearer_config_and_revocation(self, mcp_env):
+    def test_account_bearer_config_and_revocation(self, mcp_env):
         storage, client, _ = mcp_env
         _share(storage, "users", ["bob"])
         assert client.post(
@@ -387,11 +387,24 @@ class TestPublishedAgentMCP:
             headers={"Authorization": authorization},
         )
         assert rpc.status_code == 200
+        storage.agents[("alice", "pub2")] = _make_agent("alice", "pub2", "产品二")
+        asyncio.run(storage._client.mset({
+            "agentforge:share:pubmeta:pub2": json.dumps({"source_version": 1}),
+            "agentforge:share:agent:pub2": json.dumps(
+                {"owner": "alice", "mode": "users", "users": ["bob"]},
+            ),
+        }))
         assert client.post(
-            "/agent-share/mcp/other",
+            "/agent-share/mcp/pub2",
             json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
             headers={"Authorization": authorization},
-        ).status_code == 401
+        ).status_code == 200
+        asyncio.run(storage._client.delete("agentforge:share:agent:pub2"))
+        assert client.post(
+            "/agent-share/mcp/pub2",
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+            headers={"Authorization": authorization},
+        ).status_code == 404
         # 清掉登录 Cookie 后只带 Bearer，凭证不得用于管理接口。
         client.cookies.clear()
         assert client.get(

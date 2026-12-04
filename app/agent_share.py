@@ -77,6 +77,12 @@ def _mcp_url(request: Request, published_id: str) -> str:
     return str(request.base_url).rstrip("/") + f"/agent-share/mcp/{published_id}"
 
 
+def _chat_url(request: Request, published_id: str, version: int = 0) -> str:
+    """发布物公开对话直调端点（cURL/SSE，见 app/agent_share_chat.py）。"""
+    suffix = f"/v{version}" if version else ""
+    return str(request.base_url).rstrip("/") + f"/agent-share/chat/{published_id}{suffix}"
+
+
 class RedisAgentSharePolicy(ResourceAccessPolicyBase):
     """跨 owner 智能体访问策略：按 Redis 授权记录放行（只读）。
 
@@ -178,6 +184,8 @@ class PublicationInfo(BaseModel):
     mcp_url: str = ""
     mcp_transport: str = "streamable-http"
     mcp_tools: list[str] = ["run_task", "get_run"]
+    chat_url: str = ""
+    """公开对话直调端点（cURL/SSE 流式，事件帧与平台内对话同构）"""
 
 
 class MyPublicationsResponse(BaseModel):
@@ -262,11 +270,8 @@ async def cleanup_deleted_agent_share(
     agent_id: str,
     owner_hint: str = "",
 ) -> None:
-    """删除智能体本体后，清理共享、发布元数据及 scoped token。"""
-    from .auth import revoke_published_mcp_tokens  # noqa: PLC0415
-
-    # 凭证清理失败必须向上抛出，让 durable pending 保留并在启动/重试时补偿。
-    await revoke_published_mcp_tokens(agent_id, client)
+    """删除智能体本体后，清理共享与发布元数据，保留账户级 API Key。"""
+    # 清理失败必须向上抛出，让 durable pending 保留并在启动/重试时补偿。
     # 删除是低频操作。扫描索引可处理主记录损坏、旧版本漏写 owner/users
     # 等历史数据，保证不会留下仍引用已删除本体的 Set 成员。
     index_patterns = (
@@ -600,6 +605,7 @@ async def publish_version(body: PublishRequest, request: Request) -> Publication
         published_at=pubmeta["published_at"],
         team_mode=body.team_mode,
         mcp_url=_mcp_url(request, published_id),
+        chat_url=_chat_url(request, published_id, body.version),
     )
 
 
@@ -645,6 +651,7 @@ async def list_my_publications(request: Request) -> MyPublicationsResponse:
                 published_at=meta.get("published_at") or "",
                 team_mode=meta.get("team_mode") or "blueprint",
                 mcp_url=_mcp_url(request, pid),
+                chat_url=_chat_url(request, pid, meta.get("source_version") or 0),
             ),
         )
     pubs.sort(key=lambda p: p.published_at, reverse=True)

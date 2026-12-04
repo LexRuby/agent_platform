@@ -51,6 +51,7 @@ from app.agent_share import (
     reconcile_agent_share_delete_pending,
 )
 from app.agent_share_mcp import agent_share_mcp_router
+from app.agent_share_chat import agent_share_chat_router
 from app.agent_capabilities import (
     agent_capabilities_router,
     init_agent_capabilities,
@@ -224,6 +225,8 @@ app.include_router(agent_version_router)
 # 智能体共享管理：发布/取消/我的发布列表 API（策略已注入 create_app）
 app.include_router(agent_share_router)
 app.include_router(agent_share_mcp_router)
+# 发布物公开对话直调（cURL/SSE）：POST /agent-share/chat/{id} + config
+app.include_router(agent_share_chat_router)
 init_agent_capabilities(storage)
 app.include_router(agent_capabilities_router)
 init_agent_skills(storage)
