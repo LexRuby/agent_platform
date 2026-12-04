@@ -8,16 +8,15 @@ SaaS 前置能力：用户要知道"我这个账号的消耗情况——模型�
 首写 rpush usage 为空，后续 lset 更新出终值）。
 
 计量管道（两层）：
-1. **实时钩子**：patch ``upsert_message``——usage 有值且 message_id
-   未计量过（``agentforge:usage:seen`` Set 去重，防流式 lset 重复
-   累计）→ 按 ``(日期, agent_id, 模型)`` HINCRBY 聚合到
-   ``agentforge:usage:{user}``（Hash，field=``{date}|{agent_id}|{model}``）
-2. **存量回填**：``backfill_usage()`` 启动时扫全部会话消息（幂等：
-   同靠 seen Set）——历史数据也进统计
+1. **实时钩子**：patch ``upsert_message``，为每条消息保存最新用量快照；
+   流式更新只累计差额，调用次数不重复。Redis ``WATCH/MULTI`` 事务同时
+   更新总量、来源、交叉明细和快照，避免并发覆盖。
+2. **存量回填**：``backfill_usage()`` 启动时扫全部会话消息；旧 seen 记录与
+   新快照共同保证幂等。日期默认按 Asia/Shanghai 统计。
 
 归因：
-- **模型**：会话当前 ``chat_model_config``（消息产生时点的配置；
-  官方 Msg 不含模型名，历史消息以会话当前模型近似）
+- **模型**：每次消息更新都读取会话当前 ``chat_model_config``，不使用
+  永久内存缓存；官方 Msg 不含模型名，历史消息以会话当前模型近似。
 - **大A/小A**：session.agent_id + Msg.name（assistant 消息自带
   agent 显示名，主理人与成员各自落库自己的会话）
 
@@ -29,16 +28,19 @@ SaaS 前置能力：用户要知道"我这个账号的消耗情况——模型�
 
 查询：``GET /usage/summary?days=N``——总计 + 按日期 + 按 agent +
 按模型 + 按产品（含模型拆分与 team 成员构成）+ 按调用来源（平台默认 /
-各账户级 API Key）。存储键按 user_id 隔离（复用认证注入，天然多租户）。
+各账户级 API Key）+ API Key × 智能体 × 模型交叉明细。存储键按 user_id
+隔离（复用认证注入，天然多租户）。
 Bearer 请求由 AuthMiddleware 将 Key 摘要写入 contextvars，实时计量只保存
 摘要 ID；升级前历史用量无法反推 Key，在来源统计中归入平台默认项。
 """
 
 import json
 import logging
+import os
 from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Query, Request
 
@@ -51,31 +53,134 @@ usage_router = APIRouter(tags=["agentforge"])
 
 _USAGE_KEY = "agentforge:usage:{user}"
 _USAGE_SOURCE_KEY = "agentforge:usage-source:{user}"
+_USAGE_DETAIL_KEY = "agentforge:usage-detail:{user}"
+_USAGE_MESSAGES_KEY = "agentforge:usage:messages"
 _SEEN_KEY = "agentforge:usage:seen"
 USAGE_SOURCE_PLATFORM = "platform"
+_USAGE_TZ = ZoneInfo(os.environ.get("AGENTFORGE_USAGE_TIMEZONE", "Asia/Shanghai"))
 usage_source: ContextVar[str] = ContextVar(
     "agentforge_usage_source", default=USAGE_SOURCE_PLATFORM,
 )
 
 
-async def _record_usage_source(
+def _bucket_fields(snapshot: dict) -> tuple[tuple[str, str], ...]:
+    date = snapshot["date"]
+    agent_id = snapshot["agent_id"]
+    model = snapshot["model"]
+    source = snapshot["source"]
+    return (
+        (_USAGE_KEY, _field(date, agent_id, model)),
+        (_USAGE_SOURCE_KEY, f"{date}|{source}"),
+        (_USAGE_DETAIL_KEY, f"{date}|{source}|{agent_id}|{model}"),
+    )
+
+
+async def _apply_usage(
     client: Any,
     user_id: str,
-    date: str,
-    source: str,
-    in_tok: int,
-    out_tok: int,
-    cache_tok: int,
-) -> None:
-    field = f"{date}|{source}"
-    key = _USAGE_SOURCE_KEY.format(user=user_id)
-    raw = await client.hget(key, field)
-    val = json.loads(raw) if raw else {"in": 0, "out": 0, "cache": 0, "calls": 0}
-    val["in"] += in_tok
-    val["out"] += out_tok
-    val["cache"] += cache_tok
-    val["calls"] += 1
-    await client.hset(key, field, json.dumps(val))
+    session_id: str,
+    message_id: str,
+    snapshot: dict,
+) -> int:
+    from redis.exceptions import WatchError
+
+    snapshot_field = f"{user_id}:{session_id}:{message_id}"
+    watched = (
+        _USAGE_KEY.format(user=user_id),
+        _USAGE_SOURCE_KEY.format(user=user_id),
+        _USAGE_DETAIL_KEY.format(user=user_id),
+        _USAGE_MESSAGES_KEY,
+        _SEEN_KEY,
+    )
+    for _attempt in range(20):
+        try:
+            async with client.pipeline(transaction=True) as pipe:
+                await pipe.watch(*watched)
+                old_raw = await pipe.hget(_USAGE_MESSAGES_KEY, snapshot_field)
+                old = json.loads(old_raw) if old_raw else None
+                if old is None and await pipe.sismember(_SEEN_KEY, message_id):
+                    await pipe.unwatch()
+                    return 0
+
+                operations = []
+                if old is not None and all(
+                    old.get(key) == snapshot.get(key)
+                    for key in ("date", "agent_id", "model", "source")
+                ):
+                    delta = {
+                        key: snapshot[key] - old.get(key, 0)
+                        for key in ("in", "out", "cache")
+                    }
+                    if not any(delta.values()):
+                        await pipe.unwatch()
+                        return 0
+                    for key_template, field in _bucket_fields(snapshot):
+                        operations.append((
+                            key_template.format(user=user_id), field,
+                            delta, 0, snapshot["agent_name"],
+                        ))
+                else:
+                    if old is not None:
+                        for key_template, field in _bucket_fields(old):
+                            operations.append((
+                                key_template.format(user=user_id), field,
+                                {key: -old.get(key, 0) for key in ("in", "out", "cache")},
+                                -1, "",
+                            ))
+                    for key_template, field in _bucket_fields(snapshot):
+                        operations.append((
+                            key_template.format(user=user_id), field,
+                            {key: snapshot[key] for key in ("in", "out", "cache")},
+                            1, snapshot["agent_name"],
+                        ))
+
+                merged = {}
+                for key, field, delta, calls, agent_name in operations:
+                    identity = (key, field)
+                    if identity not in merged:
+                        merged[identity] = [delta.copy(), calls, agent_name]
+                    else:
+                        current = merged[identity]
+                        for metric in ("in", "out", "cache"):
+                            current[0][metric] += delta[metric]
+                        current[1] += calls
+                        if agent_name:
+                            current[2] = agent_name
+                operations = [
+                    (key, field, delta, calls, agent_name)
+                    for (key, field), (delta, calls, agent_name) in merged.items()
+                ]
+
+                updated = []
+                for key, field, delta, calls, agent_name in operations:
+                    raw = await pipe.hget(key, field)
+                    current = json.loads(raw) if raw else {
+                        "in": 0, "out": 0, "cache": 0, "calls": 0,
+                    }
+                    value = {
+                        **current,
+                        "in": current.get("in", 0) + delta["in"],
+                        "out": current.get("out", 0) + delta["out"],
+                        "cache": current.get("cache", 0) + delta["cache"],
+                        "calls": current.get("calls", 0) + calls,
+                    }
+                    if agent_name:
+                        value["agent_name"] = agent_name
+                    updated.append((key, field, value))
+
+                pipe.multi()
+                for key, field, value in updated:
+                    await pipe.hset(key, field, json.dumps(value, ensure_ascii=False))
+                await pipe.hset(
+                    _USAGE_MESSAGES_KEY, snapshot_field,
+                    json.dumps(snapshot, ensure_ascii=False),
+                )
+                await pipe.sadd(_SEEN_KEY, message_id)
+                await pipe.execute()
+                return 1
+        except WatchError:
+            continue
+    raise RuntimeError("usage metering contention did not settle")
 
 
 async def load_team_structure(
@@ -117,7 +222,40 @@ def _field(date: str, agent_id: str, model: str) -> str:
 
 
 def _today() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    return datetime.now(_USAGE_TZ).strftime("%Y-%m-%d")
+
+
+def _message_date(msg: Any) -> str:
+    value = (
+        getattr(msg, "finished_at", None)
+        or getattr(msg, "created_at", None)
+        or ""
+    )
+    if isinstance(value, str) and value:
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            return parsed.astimezone(_USAGE_TZ).strftime("%Y-%m-%d")
+        except ValueError:
+            pass
+    return _today()
+
+
+def _usage_snapshot(
+    msg: Any, agent_id: str, model: str, source: str,
+) -> dict:
+    usage = getattr(msg, "usage", None)
+    return {
+        "date": _message_date(msg),
+        "agent_id": agent_id,
+        "model": model,
+        "source": source,
+        "agent_name": str(getattr(msg, "name", "") or agent_id[:8]),
+        "in": int(getattr(usage, "input_tokens", 0) or 0),
+        "out": int(getattr(usage, "output_tokens", 0) or 0),
+        "cache": int(getattr(usage, "cache_input_tokens", 0) or 0),
+    }
 
 
 def patch_usage_metering(storage: Any) -> None:
@@ -127,52 +265,27 @@ def patch_usage_metering(storage: Any) -> None:
     """
     original = type(storage).upsert_message
 
-    # session_id → (agent_id, model) 内存缓存（会话数小，miss 全扫重建）
-    session_cache: dict[str, tuple[str, str]] = {}
-
     async def metered_upsert(self: Any, user_id: str, session_id: str, msg: Any) -> None:
         await original(self, user_id, session_id, msg)
         try:
             usage = getattr(msg, "usage", None)
-            in_tok = getattr(usage, "input_tokens", 0) or 0
-            out_tok = getattr(usage, "output_tokens", 0) or 0
-            cache_tok = getattr(usage, "cache_input_tokens", 0) or 0
-            if not (in_tok or out_tok or cache_tok):
-                return  # 流式首写/用户消息：不计
+            has_usage = any(
+                getattr(usage, name, 0) or 0
+                for name in ("input_tokens", "output_tokens", "cache_input_tokens")
+            )
             msg_id = str(getattr(msg, "id", ""))
-            if not msg_id:
+            if not has_usage or not msg_id:
                 return
-            # 去重：同一条消息的流式更新只计一次
-            if await self._client.sismember(_SEEN_KEY, msg_id):
-                return
-            await self._client.sadd(_SEEN_KEY, msg_id)
-
             agent_id, model = await _resolve_session(self, user_id, session_id)
-            agent_name = str(getattr(msg, "name", "") or agent_id[:8])
-            date = _today()
-            field = _field(date, agent_id, model)
-            key = _USAGE_KEY.format(user=user_id)
-            raw = await self._client.hget(key, field)
-            val = json.loads(raw) if raw else {
-                "in": 0, "out": 0, "cache": 0, "calls": 0, "agent_name": agent_name,
-            }
-            val["in"] += in_tok
-            val["out"] += out_tok
-            val["cache"] += cache_tok
-            val["calls"] += 1
-            val["agent_name"] = agent_name
-            await self._client.hset(key, field, json.dumps(val, ensure_ascii=False))
-            await _record_usage_source(
-                self._client, user_id, date, usage_source.get(),
-                in_tok, out_tok, cache_tok,
+            snapshot = _usage_snapshot(msg, agent_id, model, usage_source.get())
+            await _apply_usage(
+                self._client, user_id, session_id, msg_id, snapshot,
             )
         except Exception:  # noqa: BLE001 — 计量失败不影响消息落库
             _logger.exception("usage metering failed (session=%s)", session_id)
 
     async def _resolve_session(self: Any, user_id: str, session_id: str) -> tuple[str, str]:
-        """session_id → (agent_id, 当前模型名)。直读 session 键。"""
-        if session_id in session_cache:
-            return session_cache[session_id]
+        """每次读取当前会话配置，避免模型切换后仍归因到旧模型。"""
         agent_id, model = "unknown", "unknown"
         try:
             raw = await self._client.get(
@@ -185,7 +298,6 @@ def patch_usage_metering(storage: Any) -> None:
                 model = mcfg.get("model") or "unknown"
         except Exception:  # noqa: BLE001
             _logger.exception("usage: 解析会话归属失败 session=%s", session_id)
-        session_cache[session_id] = (agent_id, model)
         return agent_id, model
 
     type(storage).upsert_message = metered_upsert  # type: ignore[method-assign]
@@ -246,34 +358,19 @@ async def backfill_usage(storage: Any, user_ids: list[str] | None = None) -> int
             msgs, _more = await storage.list_messages(user_id, sid, limit=10_000)
             for m in msgs:
                 usage = getattr(m, "usage", None)
-                in_tok = getattr(usage, "input_tokens", 0) or 0
-                out_tok = getattr(usage, "output_tokens", 0) or 0
-                cache_tok = getattr(usage, "cache_input_tokens", 0) or 0
-                if not (in_tok or out_tok or cache_tok):
-                    continue
-                msg_id = str(getattr(m, "id", ""))
-                if not msg_id or await storage._client.sismember(_SEEN_KEY, msg_id):
-                    continue
-                await storage._client.sadd(_SEEN_KEY, msg_id)
-                date = (getattr(m, "finished_at", None) or getattr(m, "created_at", "") or "")[:10]
-                date = date if len(date) == 10 else _today()
-                field = _field(date, agent_id, model)
-                key = _USAGE_KEY.format(user=user_id)
-                raw = await storage._client.hget(key, field)
-                val = json.loads(raw) if raw else {
-                    "in": 0, "out": 0, "cache": 0, "calls": 0,
-                    "agent_name": str(getattr(m, "name", "") or agent_id[:8]),
-                }
-                val["in"] += in_tok
-                val["out"] += out_tok
-                val["cache"] += cache_tok
-                val["calls"] += 1
-                await storage._client.hset(key, field, json.dumps(val, ensure_ascii=False))
-                await _record_usage_source(
-                    storage._client, user_id, date, USAGE_SOURCE_PLATFORM,
-                    in_tok, out_tok, cache_tok,
+                has_usage = any(
+                    getattr(usage, name, 0) or 0
+                    for name in ("input_tokens", "output_tokens", "cache_input_tokens")
                 )
-                metered += 1
+                msg_id = str(getattr(m, "id", ""))
+                if not has_usage or not msg_id:
+                    continue
+                snapshot = _usage_snapshot(
+                    m, agent_id, model, USAGE_SOURCE_PLATFORM,
+                )
+                metered += await _apply_usage(
+                    storage._client, user_id, sid, msg_id, snapshot,
+                )
     if metered:
         _logger.info("usage 回填完成：新计量 %d 条", metered)
     return metered
@@ -298,11 +395,13 @@ async def usage_summary(
     source_raw = await storage._client.hgetall(
         _USAGE_SOURCE_KEY.format(user=user_id),
     ) or {}
+    detail_raw = await storage._client.hgetall(
+        _USAGE_DETAIL_KEY.format(user=user_id),
+    ) or {}
 
-    # 起始日期（UTC，粗粒度天级）
     from datetime import timedelta
 
-    start = (datetime.now(timezone.utc) - timedelta(days=days - 1)).strftime("%Y-%m-%d")
+    start = (datetime.now(_USAGE_TZ) - timedelta(days=days - 1)).strftime("%Y-%m-%d")
 
     # 产品归属映射：member → leader；leader 自成 team。
     # 双数据源（2026-09-09 修复动态成员归属）：
@@ -422,6 +521,39 @@ async def usage_summary(
             totals[metric] - accounted, 0,
         )
 
+    key_names: dict[str, str] = {}
+    key_index = f"agentforge:mcp-token-user:{user_id}"
+    for digest in await storage._client.smembers(key_index):
+        raw_key = await storage._client.get(f"agentforge:mcp-token:{digest}")
+        try:
+            record = json.loads(raw_key) if raw_key else {}
+        except (TypeError, ValueError):
+            continue
+        if record.get("user") == user_id and record.get("name"):
+            key_names[digest] = str(record["name"])
+    for source, bucket in by_source.items():
+        if source != USAGE_SOURCE_PLATFORM:
+            bucket["api_key_name"] = key_names.get(source) or None
+
+    breakdown_by_key: dict[tuple[str, str, str], dict] = {}
+    for field, val_json in detail_raw.items():
+        date, source, agent_id, model = field.split("|", 3)
+        if date < start:
+            continue
+        val = json.loads(val_json)
+        group = (source, agent_id, model)
+        item = breakdown_by_key.setdefault(group, {
+            "source": USAGE_SOURCE_PLATFORM if source == USAGE_SOURCE_PLATFORM else "api_key",
+            "api_key_id": None if source == USAGE_SOURCE_PLATFORM else source,
+            "api_key_name": key_names.get(source) if source != USAGE_SOURCE_PLATFORM else None,
+            "agent_id": agent_id,
+            "agent_name": val.get("agent_name") or agent_id[:8],
+            "model": model,
+            "in": 0, "out": 0, "cache": 0, "calls": 0,
+        })
+        for metric in ("in", "out", "cache", "calls"):
+            item[metric] += val[metric]
+
     # 产品名：team 用大A 名字（优先用量数据，其次 agent 存储）
     for pid, p in products.items():
         if p["type"] == "team":
@@ -461,4 +593,8 @@ async def usage_summary(
             key=lambda x: (x["source"] != USAGE_SOURCE_PLATFORM, -(x["in"] + x["out"])),
         ),
         "products": sorted(products_out, key=lambda x: -(x["in"] + x["out"])),
+        "breakdown": sorted(
+            breakdown_by_key.values(),
+            key=lambda x: -(x["in"] + x["out"]),
+        ),
     }

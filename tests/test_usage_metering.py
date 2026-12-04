@@ -2,11 +2,10 @@
 
 背景：SaaS 前置能力，用户要知道"我这个账号的消耗情况——模型、
 大A/小A、输入、输出"。实现分两层（app/usage_metering.py）：
-1. 实时钩子：patch ``upsert_message``，usage 有值且消息 id 未见过
-   才计量（seen Set 去重，防流式 lset 重复累计）
+1. 实时钩子：消息快照 + 差额更新，流式终值不会被首次部分用量定格
 2. 存量回填：``backfill_usage`` 扫全部会话消息（幂等）
 3. 查询 API：``GET /usage/summary`` 按 user_id 隔离，聚合出
-   总计/按日期/按 agent/按模型四个维度
+   总计/日期/agent/模型/产品/来源及来源×agent×模型交叉维度
 
 测试不依赖真实 Redis / 真实 LLM：
 - Redis → fakeredis（FakeAsyncRedis）
@@ -34,6 +33,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "agentforge"))
 from app.usage_metering import (  # noqa: E402
     _USAGE_KEY,
     _USAGE_SOURCE_KEY,
+    _USAGE_TZ,
+    _today,
     backfill_usage,
     patch_usage_metering,
     usage_router,
@@ -64,8 +65,8 @@ class FakeMsg:
 
 
 def _iso_days_ago(days: int) -> str:
-    return (datetime.now(timezone.utc) - timedelta(days=days)).strftime(
-        "%Y-%m-%dT%H:%M:%SZ"
+    return (datetime.now(_USAGE_TZ) - timedelta(days=days)).strftime(
+        "%Y-%m-%dT%H:%M:%S%z"
     )
 
 
@@ -159,7 +160,7 @@ class TestRealtimeMetering:
         raw = asyncio.run(storage._client.hgetall(key))
         assert len(raw) == 1
         date, agent_id, model = next(iter(raw)).split("|", 2)
-        assert date == datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        assert date == _today()
         assert agent_id == "leader-1"
         assert model == "glm-4.7"
         val = json.loads(next(iter(raw.values())))
@@ -196,8 +197,8 @@ class TestRealtimeMetering:
         raw = asyncio.run(storage._client.hgetall(_USAGE_KEY.format(user="u1")))
         assert len(raw) == 1
         val = json.loads(next(iter(raw.values())))
-        assert (val["in"], val["out"], val["cache"], val["calls"]) == (10, 5, 0, 1), (
-            "同 id 的后续 upsert 必须被 seen Set 去重（首次有值即定格）"
+        assert (val["in"], val["out"], val["cache"], val["calls"]) == (100, 50, 5, 1), (
+            "同 id 的后续 upsert 必须应用终值增量，且调用次数不能重复"
         )
 
     def test_empty_usage_never_counted(self, make_storage):
@@ -317,11 +318,11 @@ class TestRealtimeMetering:
         patch_usage_metering(storage)
         _seed_session(storage, "u1", "s1", "a1", "m1")
 
-        async def boom(*_args, **_kwargs):
+        def boom(*_args, **_kwargs):
             raise RuntimeError("redis down")
 
-        # seen 判定就炸——钩子 try 块应兜住
-        monkeypatch.setattr(storage._client, "sismember", boom)
+        # 原子计量事务失败——钩子 try 块应兜住
+        monkeypatch.setattr(storage._client, "pipeline", boom)
 
         msg = FakeMsg(id="m1", usage=FakeUsage(1, 1))
         asyncio.run(storage.upsert_message("u1", "s1", msg))  # 不得抛
@@ -432,7 +433,7 @@ class TestBackfill:
         asyncio.run(backfill_usage(storage, user_ids=["u1"]))
         raw = asyncio.run(storage._client.hgetall(_USAGE_KEY.format(user="u1")))
         date = next(iter(raw)).split("|", 1)[0]
-        assert date == datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        assert date == _today()
 
 
 # ---------------------------------------------------------------- 查询 API
@@ -445,7 +446,7 @@ class TestUsageSummaryApi:
         import asyncio
 
         storage = make_storage()
-        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        today = _today()
         data = {
             f"{today}|leader-1|glm-4.7": {"in": 100, "out": 50, "cache": 10, "calls": 3, "agent_name": "大A"},
             f"{_iso_days_ago(3)[:10]}|leader-1|glm-4.7": {"in": 30, "out": 20, "cache": 0, "calls": 1, "agent_name": "大A"},
@@ -597,7 +598,7 @@ class TestMeteringPipeline:
             for item in body["by_source"]
         }
         assert sources[key_a] == {
-            "source": "api_key", "api_key_id": key_a,
+            "source": "api_key", "api_key_id": key_a, "api_key_name": None,
             "in": 100, "out": 50, "cache": 10, "calls": 1,
         }
         assert sources[key_b]["in"] == 20
@@ -606,6 +607,13 @@ class TestMeteringPipeline:
             "in": 7, "out": 3, "cache": 1, "calls": 1,
         }
         assert body["totals"] == {"in": 127, "out": 63, "cache": 13, "calls": 3}
+        breakdown = {
+            (item["api_key_id"], item["agent_id"], item["model"]): item
+            for item in body["breakdown"]
+        }
+        assert breakdown[(key_a, "leader-1", "glm-4.7")]["in"] == 100
+        assert breakdown[(key_b, "leader-1", "glm-4.7")]["out"] == 10
+        assert breakdown[(None, "leader-1", "glm-4.7")]["calls"] == 1
         raw_sources = asyncio.run(
             storage._client.hgetall(_USAGE_SOURCE_KEY.format(user="u1")),
         )
@@ -657,7 +665,7 @@ class TestProductAggregation:
         import asyncio
 
         storage = make_storage()
-        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        today = _today()
         data = {
             f"{today}|leader-1|doubao-pro": {"in": 1000, "out": 400, "cache": 0, "calls": 4, "agent_name": "高考主理人"},
             f"{today}|member-1|doubao-pro": {"in": 300, "out": 150, "cache": 0, "calls": 2, "agent_name": "高考志愿兵"},
@@ -753,7 +761,7 @@ class TestProductAggregation:
         # 清空团队结构：leader-9 没有成员
         (product_env / "teams.json").write_text("{}", encoding="utf-8")
         storage = make_storage()
-        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        today = _today()
         asyncio.run(
             storage._client.hset(
                 _USAGE_KEY.format(user="u1"),
@@ -815,7 +823,7 @@ class TestDynamicTeamAggregation:
         storage = self._storage_with_teams(
             make_storage, {"u1": [("pub-1", ["member-dyn-1", "member-dyn-2"])]},
         )
-        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        today = _today()
         data = {
             f"{today}|pub-1|glm-4.7": {"in": 500, "out": 200, "cache": 0, "calls": 2, "agent_name": "机械控制实验室 v3"},
             f"{today}|member-dyn-1|glm-4.7": {"in": 100, "out": 50, "cache": 0, "calls": 1, "agent_name": "robot_dynamicist"},
@@ -849,7 +857,7 @@ class TestDynamicTeamAggregation:
         storage = self._storage_with_teams(
             make_storage, {"u2": [("leader-y", ["member-x"])]},
         )
-        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        today = _today()
         # u1 的用量里恰好有同 id 的 member-x（理论上 id 唯一，防御性验证）
         asyncio.run(
             storage._client.hset(
@@ -874,7 +882,7 @@ class TestDynamicTeamAggregation:
         storage = self._storage_with_teams(
             make_storage, {"u1": [("pub-2", ["member-dyn"])]},
         )
-        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        today = _today()
         data = {
             f"{today}|leader-1|glm-4.7": {"in": 100, "out": 50, "cache": 0, "calls": 1, "agent_name": "预置主理人"},
             f"{today}|member-1|glm-4.7": {"in": 20, "out": 10, "cache": 0, "calls": 1, "agent_name": "预置成员"},
@@ -893,3 +901,69 @@ class TestDynamicTeamAggregation:
         assert set(products) == {"leader-1", "pub-2"}, "两组团队各成产品"
         assert products["leader-1"]["in"] == 120  # 预置主理人 + 预置成员
         assert products["pub-2"]["in"] == 240  # 发布产品 + 动态成员
+
+
+class TestMeteringAccuracy:
+    def test_model_change_is_not_hidden_by_session_cache(self, make_storage, api_app):
+        import asyncio
+
+        storage = make_storage()
+        patch_usage_metering(storage)
+        _seed_session(storage, "u1", "s1", "a1", "model-old")
+        asyncio.run(storage.upsert_message(
+            "u1", "s1", FakeMsg(id="m1", usage=FakeUsage(10, 5)),
+        ))
+        _seed_session(storage, "u1", "s1", "a1", "model-new")
+        asyncio.run(storage.upsert_message(
+            "u1", "s1", FakeMsg(id="m2", usage=FakeUsage(20, 8)),
+        ))
+        api_app.state.storage = storage
+        models = {
+            item["model"]: item for item in _summary(TestClient(api_app), "u1")["by_model"]
+        }
+        assert models["model-old"]["in"] == 10
+        assert models["model-new"]["in"] == 20
+
+    def test_concurrent_messages_are_not_lost(self, make_storage, api_app):
+        import asyncio
+
+        storage = make_storage()
+        patch_usage_metering(storage)
+        _seed_session(storage, "u1", "s1", "a1", "m1")
+
+        async def write_all():
+            await asyncio.gather(*[
+                storage.upsert_message(
+                    "u1", "s1", FakeMsg(id=f"msg-{i}", usage=FakeUsage(10, 2)),
+                )
+                for i in range(20)
+            ])
+
+        asyncio.run(write_all())
+        api_app.state.storage = storage
+        body = _summary(TestClient(api_app), "u1")
+        assert body["totals"] == {"in": 200, "out": 40, "cache": 0, "calls": 20}
+
+
+    def test_same_message_attribution_change_replaces_old_bucket(self, make_storage, api_app):
+        import asyncio
+
+        storage = make_storage()
+        patch_usage_metering(storage)
+        _seed_session(storage, "u1", "s1", "a1", "m1")
+        key_a = "a" * 64
+        key_b = "b" * 64
+        for source, tokens in ((key_a, 100), (key_b, 120)):
+            context_token = usage_source.set(source)
+            try:
+                asyncio.run(storage.upsert_message(
+                    "u1", "s1", FakeMsg(id="same", usage=FakeUsage(tokens, 10)),
+                ))
+            finally:
+                usage_source.reset(context_token)
+        api_app.state.storage = storage
+        body = _summary(TestClient(api_app), "u1")
+        assert body["totals"] == {"in": 120, "out": 10, "cache": 0, "calls": 1}
+        sources = {item["api_key_id"]: item for item in body["by_source"]}
+        assert sources[key_a]["in"] == 0
+        assert sources[key_b]["in"] == 120
