@@ -1353,6 +1353,19 @@ export interface MCPPublicationConfig {
    };
 }
 
+/** 发布物公开对话直调（cURL/SSE）配置：URL + Bearer token + 示例。 */
+export interface ChatPublicationConfig {
+   endpoint: string;
+   method: string;
+   version: number;
+   issued: boolean;
+   token: string;
+   auth: string;
+   curl: string;
+   body: Record<string, string>;
+   stream: string;
+}
+
 export interface PublicationInfo {
    /** 发布物智能体 id（独立个体，可被共享账号使用）。 */
    agent_id: string;
@@ -1369,6 +1382,8 @@ export interface PublicationInfo {
    mcp_url: string;
    mcp_transport: 'streamable-http';
    mcp_tools: string[];
+   /** 公开对话直调端点（cURL/SSE 流式）。 */
+   chat_url: string;
 }
 
 /** 发布物使用统计（发布者视角：跨用户聚合「大A及团队」整体消耗）。 */
@@ -1449,13 +1464,24 @@ export interface UsageProduct {
 	members?: ProductMember[];
 }
 
-/** `GET /usage/summary` 响应：账号消耗情况（日期/智能体/模型/产品维度）。 */
+/** 调用来源：平台内账号默认使用，或某个账户级 API Key。 */
+export interface UsageSource {
+	source: 'platform' | 'api_key';
+	api_key_id: string | null;
+	in: number;
+	out: number;
+	cache: number;
+	calls: number;
+}
+
+/** `GET /usage/summary` 响应：账号消耗情况（日期/智能体/模型/产品/调用来源）。 */
 export interface UsageSummary {
 	days: number;
 	totals: UsageTotals;
 	by_date: UsageByDate[];
 	by_agent: UsageByAgent[];
 	by_model: UsageByModel[];
+	by_source: UsageSource[];
 	products: UsageProduct[];
 }
 

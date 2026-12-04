@@ -5,13 +5,15 @@ import {
 	ChevronDown,
 	ChevronRight,
 	Coins,
+	KeyRound,
+	Monitor,
 	RotateCw,
 	Users,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { usageApi } from '@/api';
-import type { UsageProduct, UsageSummary } from '@/api';
+import type { UsageProduct, UsageSource, UsageSummary } from '@/api';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -121,6 +123,7 @@ export function UsageOverview() {
 				<div className="flex flex-col gap-5">
 					{/* 总计卡片：输入 / 输出 / 缓存 / 调用次数 */}
 					<TotalCards summary={summary} />
+					<SourceUsageCard sources={summary.by_source} />
 					{/* 产品用量表（v2 核心：类型 | 名字 | 模型 | 输入 | 输出） */}
 					<ProductUsageCard summary={summary} />
 					{/* 每日趋势 */}
@@ -184,6 +187,66 @@ function TotalCards({ summary }: { summary: UsageSummary }) {
 				</Card>
 			))}
 		</div>
+	);
+}
+
+function SourceUsageCard({ sources }: { sources: UsageSource[] }) {
+	const { t } = useTranslation();
+	return (
+		<Card className="gap-3">
+			<CardHeader>
+				<CardTitle className="text-base">{t('usage.source-usage')}</CardTitle>
+				<CardDescription>{t('usage.source-usage-description')}</CardDescription>
+			</CardHeader>
+			<CardContent>
+				<Table>
+					<TableHeader>
+						<TableRow>
+							<TableHead>{t('usage.source')}</TableHead>
+							<TableHead>Key ID</TableHead>
+							<TableHead className="text-right">{t('usage.input-tokens')}</TableHead>
+							<TableHead className="text-right">{t('usage.output-tokens')}</TableHead>
+							<TableHead className="text-right">{t('usage.total-cache')}</TableHead>
+							<TableHead className="text-right">{t('usage.total-calls')}</TableHead>
+						</TableRow>
+					</TableHeader>
+					<TableBody>
+						{sources.map((source) => (
+							<TableRow key={source.api_key_id ?? 'platform'}>
+								<TableCell>
+									{source.source === 'platform' ? (
+										<Badge variant="secondary" className="gap-1">
+											<Monitor className="size-3" />
+											{t('usage.source-platform')}
+										</Badge>
+									) : (
+										<Badge variant="outline" className="gap-1">
+											<KeyRound className="size-3" />
+											API Key
+										</Badge>
+									)}
+								</TableCell>
+								<TableCell className="font-mono text-xs text-muted-foreground">
+									{source.api_key_id ? `${source.api_key_id.slice(0, 12)}…` : '—'}
+								</TableCell>
+								<TableCell className="text-right tabular-nums text-blue-700">
+									{formatNumber(source.in)}
+								</TableCell>
+								<TableCell className="text-right tabular-nums text-emerald-700">
+									{formatNumber(source.out)}
+								</TableCell>
+								<TableCell className="text-right tabular-nums">
+									{formatNumber(source.cache)}
+								</TableCell>
+								<TableCell className="text-right tabular-nums">
+									{formatNumber(source.calls)}
+								</TableCell>
+							</TableRow>
+						))}
+					</TableBody>
+				</Table>
+			</CardContent>
+		</Card>
 	);
 }
 
@@ -321,10 +384,10 @@ function ProductRows({
 					<TableCell className="text-xs text-muted-foreground">
 						{t('account.model-detail')}
 					</TableCell>
-					<TableCell>
-						<Badge variant="outline" className="max-w-[180px] truncate font-mono text-xs">
+					<TableCell className="min-w-[240px]">
+						<code className="whitespace-normal break-all font-mono text-xs text-foreground">
 							{m.model}
-						</Badge>
+						</code>
 					</TableCell>
 					<TableCell className="text-right tabular-nums text-blue-700">
 						{formatNumber(m.in)}

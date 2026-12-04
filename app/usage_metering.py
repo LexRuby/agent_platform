@@ -28,12 +28,15 @@ SaaS 前置能力：用户要知道"我这个账号的消耗情况——模型�
 "调用一次任务的成本"。
 
 查询：``GET /usage/summary?days=N``——总计 + 按日期 + 按 agent +
-按模型 + 按产品（含模型拆分与 team 成员构成）。存储键按 user_id
-隔离（复用认证注入，天然多租户）。
+按模型 + 按产品（含模型拆分与 team 成员构成）+ 按调用来源（平台默认 /
+各账户级 API Key）。存储键按 user_id 隔离（复用认证注入，天然多租户）。
+Bearer 请求由 AuthMiddleware 将 Key 摘要写入 contextvars，实时计量只保存
+摘要 ID；升级前历史用量无法反推 Key，在来源统计中归入平台默认项。
 """
 
 import json
 import logging
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Any
 
@@ -47,7 +50,32 @@ _logger = logging.getLogger("agentforge.usage")
 usage_router = APIRouter(tags=["agentforge"])
 
 _USAGE_KEY = "agentforge:usage:{user}"
+_USAGE_SOURCE_KEY = "agentforge:usage-source:{user}"
 _SEEN_KEY = "agentforge:usage:seen"
+USAGE_SOURCE_PLATFORM = "platform"
+usage_source: ContextVar[str] = ContextVar(
+    "agentforge_usage_source", default=USAGE_SOURCE_PLATFORM,
+)
+
+
+async def _record_usage_source(
+    client: Any,
+    user_id: str,
+    date: str,
+    source: str,
+    in_tok: int,
+    out_tok: int,
+    cache_tok: int,
+) -> None:
+    field = f"{date}|{source}"
+    key = _USAGE_SOURCE_KEY.format(user=user_id)
+    raw = await client.hget(key, field)
+    val = json.loads(raw) if raw else {"in": 0, "out": 0, "cache": 0, "calls": 0}
+    val["in"] += in_tok
+    val["out"] += out_tok
+    val["cache"] += cache_tok
+    val["calls"] += 1
+    await client.hset(key, field, json.dumps(val))
 
 
 async def load_team_structure(
@@ -121,7 +149,8 @@ def patch_usage_metering(storage: Any) -> None:
 
             agent_id, model = await _resolve_session(self, user_id, session_id)
             agent_name = str(getattr(msg, "name", "") or agent_id[:8])
-            field = _field(_today(), agent_id, model)
+            date = _today()
+            field = _field(date, agent_id, model)
             key = _USAGE_KEY.format(user=user_id)
             raw = await self._client.hget(key, field)
             val = json.loads(raw) if raw else {
@@ -133,6 +162,10 @@ def patch_usage_metering(storage: Any) -> None:
             val["calls"] += 1
             val["agent_name"] = agent_name
             await self._client.hset(key, field, json.dumps(val, ensure_ascii=False))
+            await _record_usage_source(
+                self._client, user_id, date, usage_source.get(),
+                in_tok, out_tok, cache_tok,
+            )
         except Exception:  # noqa: BLE001 — 计量失败不影响消息落库
             _logger.exception("usage metering failed (session=%s)", session_id)
 
@@ -236,6 +269,10 @@ async def backfill_usage(storage: Any, user_ids: list[str] | None = None) -> int
                 val["cache"] += cache_tok
                 val["calls"] += 1
                 await storage._client.hset(key, field, json.dumps(val, ensure_ascii=False))
+                await _record_usage_source(
+                    storage._client, user_id, date, USAGE_SOURCE_PLATFORM,
+                    in_tok, out_tok, cache_tok,
+                )
                 metered += 1
     if metered:
         _logger.info("usage 回填完成：新计量 %d 条", metered)
@@ -258,6 +295,9 @@ async def usage_summary(
     storage = request.app.state.storage
     user_id = request.headers.get("X-User-ID", "")
     raw = await storage._client.hgetall(_USAGE_KEY.format(user=user_id)) or {}
+    source_raw = await storage._client.hgetall(
+        _USAGE_SOURCE_KEY.format(user=user_id),
+    ) or {}
 
     # 起始日期（UTC，粗粒度天级）
     from datetime import timedelta
@@ -354,6 +394,34 @@ async def usage_summary(
         )
         _bump(mem, val)
 
+    by_source: dict[str, dict] = {
+        USAGE_SOURCE_PLATFORM: {
+            "source": USAGE_SOURCE_PLATFORM, "api_key_id": None,
+            "in": 0, "out": 0, "cache": 0, "calls": 0,
+        },
+    }
+    for field, val_json in source_raw.items():
+        date, source = field.split("|", 1)
+        if date < start:
+            continue
+        val = json.loads(val_json)
+        bucket = by_source.setdefault(
+            source,
+            {
+                "source": "api_key", "api_key_id": source,
+                "in": 0, "out": 0, "cache": 0, "calls": 0,
+            },
+        )
+        for metric in ("in", "out", "cache", "calls"):
+            bucket[metric] += val[metric]
+
+    # 升级前的历史记录没有来源明细，差额统一归入平台默认项。
+    for metric in ("in", "out", "cache", "calls"):
+        accounted = sum(item[metric] for item in by_source.values())
+        by_source[USAGE_SOURCE_PLATFORM][metric] += max(
+            totals[metric] - accounted, 0,
+        )
+
     # 产品名：team 用大A 名字（优先用量数据，其次 agent 存储）
     for pid, p in products.items():
         if p["type"] == "team":
@@ -388,5 +456,9 @@ async def usage_summary(
         ],
         "by_agent": sorted(by_agent.values(), key=lambda x: -(x["in"] + x["out"])),
         "by_model": sorted(by_model.values(), key=lambda x: -(x["in"] + x["out"])),
+        "by_source": sorted(
+            by_source.values(),
+            key=lambda x: (x["source"] != USAGE_SOURCE_PLATFORM, -(x["in"] + x["out"])),
+        ),
         "products": sorted(products_out, key=lambda x: -(x["in"] + x["out"])),
     }

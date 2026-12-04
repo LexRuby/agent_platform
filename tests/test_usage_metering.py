@@ -33,9 +33,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "agentforge"))
 
 from app.usage_metering import (  # noqa: E402
     _USAGE_KEY,
+    _USAGE_SOURCE_KEY,
     backfill_usage,
     patch_usage_metering,
     usage_router,
+    usage_source,
 )
 
 
@@ -483,6 +485,10 @@ class TestUsageSummaryApi:
         models = body["by_model"]
         assert [m["model"] for m in models] == ["glm-4.7", "doubao-pro"]
         assert models[0]["in"] == 130 and models[0]["calls"] == 4
+        assert body["by_source"] == [{
+            "source": "platform", "api_key_id": None,
+            "in": 135, "out": 75, "cache": 10, "calls": 5,
+        }]
 
     def test_summary_narrow_window_filters_old_days(self, make_storage, api_app):
         """7 天窗口仍含 3 天前；1 天窗口只剩今天。"""
@@ -565,6 +571,45 @@ class TestMeteringPipeline:
         assert body["totals"] == {"in": 500, "out": 250, "cache": 100, "calls": 1}
         assert body["by_agent"][0]["name"] == "高考志愿专家"
         assert body["by_model"][0]["model"] == "glm-4.7"
+    def test_platform_and_each_api_key_have_separate_usage(self, make_storage, api_app):
+        import asyncio
+
+        storage = make_storage()
+        patch_usage_metering(storage)
+        _seed_session(storage, "u1", "s1", "leader-1", "glm-4.7")
+        key_a = "a" * 64
+        key_b = "b" * 64
+        for source, msg in [
+            (key_a, FakeMsg(id="m-key-a", usage=FakeUsage(100, 50, 10))),
+            (key_b, FakeMsg(id="m-key-b", usage=FakeUsage(20, 10, 2))),
+            ("platform", FakeMsg(id="m-platform", usage=FakeUsage(7, 3, 1))),
+        ]:
+            context_token = usage_source.set(source)
+            try:
+                asyncio.run(storage.upsert_message("u1", "s1", msg))
+            finally:
+                usage_source.reset(context_token)
+
+        api_app.state.storage = storage
+        body = _summary(TestClient(api_app), "u1")
+        sources = {
+            item["api_key_id"] or "platform": item
+            for item in body["by_source"]
+        }
+        assert sources[key_a] == {
+            "source": "api_key", "api_key_id": key_a,
+            "in": 100, "out": 50, "cache": 10, "calls": 1,
+        }
+        assert sources[key_b]["in"] == 20
+        assert sources["platform"] == {
+            "source": "platform", "api_key_id": None,
+            "in": 7, "out": 3, "cache": 1, "calls": 1,
+        }
+        assert body["totals"] == {"in": 127, "out": 63, "cache": 13, "calls": 3}
+        raw_sources = asyncio.run(
+            storage._client.hgetall(_USAGE_SOURCE_KEY.format(user="u1")),
+        )
+        assert len(raw_sources) == 3
 
 
 # ---------------------------------------------------------------- 产品维度（v2）
