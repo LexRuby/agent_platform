@@ -17,11 +17,24 @@
 """
 
 import os
+import sys
 from pathlib import Path
 
 import uvicorn
 from fastapi.middleware import Middleware
 from fastapi.middleware.cors import CORSMiddleware
+
+# 以 `python agent_service_app.py` 直接启动时，本模块名是 __main__；
+# app/ 子模块（team_archive._call_official、agent_share_mcp._official 等）
+# 在请求期 `from agent_service_app import _official_app` 会重新执行本文件，
+# 创建第二个 create_app() 实例——其 lifespan 从未运行，
+# resource_access_service / chat_service 等生命周期属性缺失，
+# save-version / freeze / publish 等内部调用官方端点的路由全部 500
+# （2026-12-02 线上实锤：AttributeError: 'State' object has no
+# attribute 'resource_access_service'）。把当前模块对象注册进
+# sys.modules["agent_service_app"]，后续导入直接复用本实例；
+# setdefault 保证作为 agent_service_app 被正常导入时行为不变。
+sys.modules.setdefault("agent_service_app", sys.modules[__name__])
 
 from agentscope.app import create_app
 from agentscope.app.hub import GitHubMCPHub
