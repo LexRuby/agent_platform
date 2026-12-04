@@ -41,6 +41,7 @@ request = Request(
     headers={
         "Authorization": "Bearer " + token,
         "Content-Type": "application/json",
+        "Idempotency-Key": "request-001",
     },
     method="POST",
 )
@@ -66,6 +67,7 @@ const response = await fetch(endpoint, {
   headers: {
     Authorization: "Bearer " + token,
     "Content-Type": "application/json",
+    "Idempotency-Key": "request-001",
   },
   body: JSON.stringify({ task: "你好，请介绍一下你自己" }),
 });
@@ -306,6 +308,12 @@ export function InvocationPanel({ agentId }: InvocationPanelProps) {
 					{publishedVersion != null && <Badge variant="outline">v{publishedVersion}</Badge>}
 				</div>
 				<code className="break-all text-[11px]">{config.endpoint}</code>
+				{config.model && (
+					<div className="mt-2 border-t pt-2 text-[11px] text-muted-foreground">
+						<div>{t('panel.invocation.fixedModel')}: <code className="break-all text-foreground">{config.model}</code></div>
+						<div className="mt-1">{config.credential_policy}</div>
+					</div>
+				)}
 			</div>
 			<div className="flex flex-col gap-1.5">
 				{apiKeys.length > 0 && (
@@ -318,7 +326,7 @@ export function InvocationPanel({ agentId }: InvocationPanelProps) {
 							<SelectContent>
 								{apiKeys.map((key) => (
 									<SelectItem key={key.id} value={key.id}>
-										{`API Key · ${key.id.slice(0, 12)}…`}
+										{`${key.name} · ${key.id.slice(0, 12)}…`}
 									</SelectItem>
 								))}
 							</SelectContent>

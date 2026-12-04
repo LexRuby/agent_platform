@@ -1358,6 +1358,8 @@ export interface ChatPublicationConfig {
    endpoint: string;
    method: string;
    version: number;
+   model: string;
+   credential_policy: string;
    issued: boolean;
    token: string;
    auth: string;
@@ -1379,6 +1381,8 @@ export interface PublicationInfo {
    published_at: string;
    /** 团队形态：blueprint=固定团队（快照图纸重建）| auto=自动组建。 */
    team_mode: 'blueprint' | 'auto';
+   model: string;
+   credential_policy: 'caller_provider';
    mcp_url: string;
    mcp_transport: 'streamable-http';
    mcp_tools: string[];
@@ -1468,10 +1472,20 @@ export interface UsageProduct {
 export interface UsageSource {
 	source: 'platform' | 'api_key';
 	api_key_id: string | null;
+	api_key_name?: string | null;
 	in: number;
 	out: number;
 	cache: number;
 	calls: number;
+}
+
+export interface UsageBreakdown extends UsageTotals {
+	source: 'platform' | 'api_key';
+	api_key_id: string | null;
+	api_key_name: string | null;
+	agent_id: string;
+	agent_name: string;
+	model: string;
 }
 
 /** `GET /usage/summary` 响应：账号消耗情况（日期/智能体/模型/产品/调用来源）。 */
@@ -1482,6 +1496,7 @@ export interface UsageSummary {
 	by_agent: UsageByAgent[];
 	by_model: UsageByModel[];
 	by_source: UsageSource[];
+	breakdown: UsageBreakdown[];
 	products: UsageProduct[];
 }
 

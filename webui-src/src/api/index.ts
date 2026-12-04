@@ -16,7 +16,7 @@ export { channelApi } from './channel';
 export { healthApi } from './health';
 export { authApi } from './auth';
 export { apiKeyApi } from './apiKeys';
-export type { AccountApiKey, CreatedAccountApiKey } from './apiKeys';
+export type { AccountApiKey, ApiKeyAuditEvent, CreatedAccountApiKey } from './apiKeys';
 export { usageApi } from './usage';
 export { agentShareApi } from './agentShare';
 export { agentGroupApi } from './agentGroup';

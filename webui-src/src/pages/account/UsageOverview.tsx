@@ -13,7 +13,7 @@ import {
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { usageApi } from '@/api';
-import type { UsageProduct, UsageSource, UsageSummary } from '@/api';
+import type { UsageBreakdown, UsageProduct, UsageSource, UsageSummary } from '@/api';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -124,6 +124,7 @@ export function UsageOverview() {
 					{/* 总计卡片：输入 / 输出 / 缓存 / 调用次数 */}
 					<TotalCards summary={summary} />
 					<SourceUsageCard sources={summary.by_source} />
+					<UsageBreakdownCard rows={summary.breakdown} />
 					{/* 产品用量表（v2 核心：类型 | 名字 | 模型 | 输入 | 输出） */}
 					<ProductUsageCard summary={summary} />
 					{/* 每日趋势 */}
@@ -227,7 +228,7 @@ function SourceUsageCard({ sources }: { sources: UsageSource[] }) {
 									)}
 								</TableCell>
 								<TableCell className="font-mono text-xs text-muted-foreground">
-									{source.api_key_id ? `${source.api_key_id.slice(0, 12)}…` : '—'}
+									{source.api_key_id ? `${source.api_key_name || 'API Key'} · ${source.api_key_id.slice(0, 12)}…` : '—'}
 								</TableCell>
 								<TableCell className="text-right tabular-nums text-blue-700">
 									{formatNumber(source.in)}
@@ -241,6 +242,52 @@ function SourceUsageCard({ sources }: { sources: UsageSource[] }) {
 								<TableCell className="text-right tabular-nums">
 									{formatNumber(source.calls)}
 								</TableCell>
+							</TableRow>
+						))}
+					</TableBody>
+				</Table>
+			</CardContent>
+		</Card>
+	);
+}
+
+function UsageBreakdownCard({ rows }: { rows: UsageBreakdown[] }) {
+	const { t } = useTranslation();
+	if (rows.length === 0) return null;
+	return (
+		<Card className="gap-3">
+			<CardHeader>
+				<CardTitle className="text-base">{t('usage.breakdown-title')}</CardTitle>
+				<CardDescription>{t('usage.breakdown-description')}</CardDescription>
+			</CardHeader>
+			<CardContent className="overflow-x-auto">
+				<Table>
+					<TableHeader>
+						<TableRow>
+							<TableHead>{t('usage.source')}</TableHead>
+							<TableHead>{t('common.agent')}</TableHead>
+							<TableHead>{t('common.model')}</TableHead>
+							<TableHead className="text-right">{t('usage.input-tokens')}</TableHead>
+							<TableHead className="text-right">{t('usage.output-tokens')}</TableHead>
+							<TableHead className="text-right">{t('usage.total-cache')}</TableHead>
+							<TableHead className="text-right">{t('usage.total-calls')}</TableHead>
+						</TableRow>
+					</TableHeader>
+					<TableBody>
+						{rows.map((row) => (
+							<TableRow key={`${row.api_key_id || 'platform'}:${row.agent_id}:${row.model}`}>
+								<TableCell className="max-w-[180px]">
+									<div className="truncate text-xs font-medium">
+										{row.source === 'platform' ? t('usage.source-platform') : row.api_key_name || 'API Key'}
+									</div>
+									{row.api_key_id && <div className="font-mono text-[10px] text-muted-foreground">{row.api_key_id.slice(0, 12)}…</div>}
+								</TableCell>
+								<TableCell className="max-w-[180px] truncate text-xs">{row.agent_name}</TableCell>
+								<TableCell className="min-w-[200px]"><code className="whitespace-normal break-all font-mono text-xs">{row.model}</code></TableCell>
+								<TableCell className="text-right tabular-nums text-blue-700">{formatNumber(row.in)}</TableCell>
+								<TableCell className="text-right tabular-nums text-emerald-700">{formatNumber(row.out)}</TableCell>
+								<TableCell className="text-right tabular-nums">{formatNumber(row.cache)}</TableCell>
+								<TableCell className="text-right tabular-nums">{formatNumber(row.calls)}</TableCell>
 							</TableRow>
 						))}
 					</TableBody>
