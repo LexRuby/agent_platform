@@ -1,7 +1,8 @@
 """生产部署形态 B：AgentScope 官方 agent-service（多租户/多会话）+ Web UI。
 
 - 存储：Redis（docker: agentforge-redis，:6379；AOF 每秒刷盘）
-- 消息总线：进程内（单 worker 部署；多进程时换 RedisMessageBus）
+- 消息总线：Redis（事件、任务队列与 SSE 回放日志可跨重启恢复）
+- 知识库向量：Qdrant 本地持久化（默认 data/qdrant，可用环境变量覆盖）
 - MCP：不在工作区默认注入任何 MCP；需要时在 UI 的「MCP」页显式添加
 - Web UI：官方 examples/web_ui 构建产物挂载在同源 "/"（零配置，访问 :30000 即用）
 - 用户管理：文件驱动（data/users/<用户名>.txt = 明文密码）+ Redis 会话 +
@@ -38,10 +39,11 @@ sys.modules.setdefault("agent_service_app", sys.modules[__name__])
 
 from agentscope.app import create_app
 from agentscope.app.hub import GitHubMCPHub
-from agentscope.app.message_bus import InMemoryMessageBus
+from agentscope.app.message_bus import RedisMessageBus
 from agentscope.app.rag.knowledge_base_manager import CollectionPerKbManager
 from agentscope.app.storage import RedisStorage
 from agentscope.rag import ApproxTokenChunker, QdrantStore
+from fastapi import Request, Response
 from fastapi.responses import HTMLResponse
 
 from app.agent_share import (
@@ -79,6 +81,7 @@ from app.observability import (
     patch_runtime_observability,
     setup_observability,
 )
+from app.knowledge_persistence import reconcile_knowledge_collections
 from app.leader_team import LeaderTeamMiddleware, leader_team_router
 from app.local_skill_hub import LocalSkillHub
 from app.prompt_templates import (
@@ -111,7 +114,9 @@ redis_host = os.environ.get("AGENTFORGE_REDIS_HOST", "localhost")
 redis_port = int(os.environ.get("AGENTFORGE_REDIS_PORT", "6379"))
 
 storage = RedisStorage(host=redis_host, port=redis_port)
-vector_store = QdrantStore(location=":memory:")
+vector_store = QdrantStore(path=os.environ.get(
+    "AGENTFORGE_QDRANT_PATH", str(BASE_DIR / "data" / "qdrant"),
+))
 
 # 技能固化（SolidifySkill）：所有 agent 的 toolkit 都带上——任务交付后
 # "自我整理/抽象/工具化"的固定环节工具化，走官方 skills 分区链路
@@ -153,7 +158,7 @@ register_login_hook(_refresh_ark_on_login)
 
 app = create_app(
     storage=storage,
-    message_bus=InMemoryMessageBus(),
+    message_bus=RedisMessageBus(host=redis_host, port=redis_port),
     workspace_manager=AccountWorkspaceManager(
         basedir=str(BASE_DIR / "data" / "workspaces"),
         # 专利写作技能包（patent_skills/）作为全局技能种子：每个 agent
@@ -194,6 +199,27 @@ app = create_app(
 # 官方 app 原始引用：team_archive 等叠加层进程内调用官方端点用
 # （不带我们的中间件包装，避免循环鉴权；身份走 X-User-ID 头）
 _official_app = app
+
+# 官方健康检查把 X-User-ID 设为必填依赖，匿名探活会得到 422。
+# 保留原组件检查，只移除这个与平台鉴权重复的依赖。
+app.router.routes[:] = [
+    route for route in app.router.routes if getattr(route, "path", "") != "/health"
+]
+for included in app.router.routes:
+    original_router = getattr(included, "original_router", None)
+    if original_router is not None:
+        original_router.routes[:] = [
+            route for route in original_router.routes
+            if getattr(route, "path", "") != "/health"
+        ]
+
+
+@app.get("/health", include_in_schema=False)
+async def health_check(request: Request, response: Response):
+    from agentscope.app._router._health import get_health
+
+    return await get_health(request, response, "health-probe")
+
 
 # 技能固化工厂注入官方 workspace_manager（create_app 内建单例，
 # 含缓存与生命周期；工厂在会话聊天时才被调用，届时必已注入）
@@ -274,6 +300,9 @@ def _start_ark_heartbeat() -> None:
     loop.create_task(backfill_usage(storage))
     loop.create_task(backfill_patent_observations(storage))
     loop.create_task(reconcile_agent_share_delete_pending(storage))
+    loop.create_task(reconcile_knowledge_collections(
+        storage, vector_store, _official_app.state.message_bus,
+    ))
 
 
 def _StartupHook(inner):
