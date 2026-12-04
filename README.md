@@ -45,6 +45,7 @@ AnySearch 当前可免 Key 调用；如服务端要求鉴权，在 `.env` 配置
 
 ```bash
 bash scripts/build_webui.sh   # 源码在 webui-src/，产物输出到 webui/
+# 默认按 Vite manifest 保留最近 3 个完整版本；可用 WEBUI_KEEP_RELEASES 调整（最少 2 个）
 ```
 
 > 沙箱/受限环境下若系统 node 过旧，可用 Docker 构建：

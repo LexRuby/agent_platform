@@ -209,6 +209,10 @@ bash scripts/build_webui.sh   # npm install（首跑）+ 构建 + 部署到 webu
 >
 > **模型列表心跳同步**：服务启动时及此后每 24 小时，自动用 `.env` 里的 `ARK_API_KEY` 调 `GET /api/v3/models` 拉取账号真实可用模型并刷新模型卡（自动过滤图像/视频/向量/语音等非对话模型，只保留对话家族 doubao/deepseek/kimi/glm/qwen/mistral）。同步失败则保留现有卡片，不影响服务。已知模型的上下文/输出规格写在 `app/ark_credential.py` 的 `_CHAT_MODELS`（新模型自动用保守默认值 128k/16k）。
 
+**发布物调用**：发布时从源智能体最近会话固定模型与参数；外部调用使用调用账号
+同供应商的内部模型凭证，不复制发布者密钥，也不依赖调用者历史会话。HTTP/SSE 支持
+`Idempotency-Key`（24 小时防重）、`run_id` 状态查询和 `Last-Event-ID` 断线续传。
+
 **用户管理**（文件驱动，无注册）：
 
 ```bash
@@ -327,7 +331,7 @@ bash deploy/observability/stop.sh --purge # 彻底删除容器+数据（慎用�
 **前端重建**（改 `webui-src/` 源码后）：
 
 ```bash
-bash scripts/build_webui.sh               # 构建 + 增量部署到 webui/（无需重启后端）
+bash scripts/build_webui.sh               # 构建 + 增量部署；按 manifest 保留最近 3 版，无需重启后端
 ```
 
 ### 7.2 服务器整机重启后会怎样
@@ -344,7 +348,8 @@ Prometheus 指标（数据卷）全部保留。重启后等 1-2 分钟服务就�
 
 | 数据 | 存储位置 | 什么情况会丢 |
 |---|---|---|
-| Agent/会话/技能/发布物/账号 | 磁盘文件 + Redis | 仅磁盘故障（无备份机制） |
+| Agent/会话/技能/发布物/账号/事件总线 | 磁盘文件 + Redis | 仅磁盘故障（无备份机制） |
+| 知识库向量索引 | `data/qdrant`（可用 `AGENTFORGE_QDRANT_PATH` 覆盖） | 磁盘故障或主动删除；缺失集合会基于原文自动重建 |
 | 链路 trace | Docker 卷 `jaeger-badger` | 仅 `stop.sh --purge`（显式删除） |
 | 指标历史 | Docker 卷 `prometheus-data` | 同上；另外自动保留 7 天滚动过期 |
 | 登录会话（Cookie） | Redis 内存 + 持久化 | `docker restart redis` 后仍有效；Redis 数据目录删除才失效（重新登录即可） |
