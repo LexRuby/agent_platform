@@ -648,6 +648,10 @@
     "total-calls": "调用次数",
     "input-tokens": "输入",
     "output-tokens": "输出",
+    "source-usage": "调用来源消耗",
+    "source-usage-description": "平台内使用归入账号默认项；外部调用按实际使用的账户级 API Key 分别统计。历史消耗归入平台。",
+    "source": "调用来源",
+    "source-platform": "平台（账号默认）",
     "daily-trend": "每日消耗趋势"
   },
   "schedule": {
@@ -805,6 +809,25 @@
       "emptyDescription": "请先在「知识库」页面创建一个。",
       "parametersTitle": "检索配置",
       "parametersDescription": "知识库检索参数设置"
+    },
+    "invocation": {
+      "title": "调用",
+      "description": "通过 HTTP/SSE 调用当前选中的已发布版本，复制示例即可接入你的应用。",
+      "selectAgent": "选择智能体后查看调用方式",
+      "unpublishedTitle": "当前版本尚未发布",
+      "unpublishedDescription": "请在左上角 … → 发布版本中发布当前版本；被共享产品需保持可见权限。",
+      "issueCredential": "生成新 API Key",
+      "selectCredential": "选择账号 API Key",
+      "credentialWarning": "示例暂用 <API_TOKEN> 占位。生成或选择账号 API Key 后自动填入；同一 Key 可用于全部有权访问的已发布智能体。",
+      "credentialReady": "已填入所选账号 API Key。生成新 Key 不影响已有 Key；吊销后该 Key 的所有外部调用都会失效。",
+      "credentialIssued": "API Key 已生成并填入示例",
+      "copy": "复制代码",
+      "copied": "调用示例已复制",
+      "copyError": "复制失败，请手动选择代码复制",
+      "nodeRequirement": "Node.js 18+，保存为 call.mjs 后运行 node call.mjs。",
+      "streamHint": "返回 SSE 流：META 提供 session_id（可用于续聊），随后是文本/工具事件，SUMMARY 汇总 Token 和耗时。",
+      "loadError": "调用方式加载失败",
+      "loadErrorDescription": "无法确认当前产品的发布状态，请稍后重试。"
     },
     "permission": {
       "title": "权限",
@@ -1096,12 +1119,13 @@
   },
   "agent-menu": {
     "settings": "设置",
-    "versions": "版本管理 / 发版",
+    "versions": "版本管理",
+    "publish": "发布版本",
     "delete": "删除智能体"
   },
   "dialog-agent-version": {
     "title": "版本管理 · {{name}}",
-    "description": "发布新版本、冻结封板、切换历史版本。",
+    "description": "保存新版本、冻结封板、切换历史版本；对外调用请在发布版本中操作。",
     "badgeTooltip": "当前版本 v{{version}}——点击管理版本（发版/切版本/冻结）",
     "currentState": "当前状态",
     "frozenBadge": "已冻结 v{{version}}",
@@ -1109,7 +1133,7 @@
     "freeze": "冻结封板",
     "unfreeze": "解冻（开放模式）",
     "frozenHint": "该智能体已冻结（版本 v{{version}}），自我迭代已停止。解冻进入开放模式后才能修改配置或发布新版本。",
-    "release": "发布新版本",
+    "release": "保存新版本",
     "releaseLabelPlaceholder": "版本备注（可选），如：对外服务版",
     "releaseTooltip": "把当前配置固化为一个新版本号",
     "historyHeading": "版本历史（切换后对话即使用该版本配置）",
@@ -1144,6 +1168,23 @@
     "subtitle-loading": "正在获取账户信息…",
     "tab-usage": "消费概览",
     "tab-share": "智能体管理",
+    "tab-api-keys": "API Key",
+    "api-key-title": "对外调用 API Key",
+    "api-key-description": "Key 只归属当前账号，可用于账号有权访问的全部已发布智能体；与访问大模型的内部凭证相互独立。",
+    "api-key-create": "生成新 API Key",
+    "api-key-created": "账号 API Key 已生成",
+    "api-key-created-once": "请妥善保存完整 Key。生成新 Key 不会影响已有 Key。",
+    "api-key-copied": "API Key 已复制",
+    "api-key-copy": "复制完整 API Key",
+    "api-key-list": "已注册 API Key",
+    "api-key-empty": "暂无 API Key",
+    "api-key-empty-description": "生成一个账号级 Key，即可用于全部有权访问的已发布智能体。",
+    "api-key-scope": "使用范围",
+    "api-key-scope-account": "当前账号 · 全部智能体",
+    "api-key-created-at": "创建时间",
+    "api-key-revoke": "吊销",
+    "api-key-revoke-title": "吊销 API Key",
+    "api-key-revoke-description": "吊销后，使用此 Key 的全部外部调用都会立即失效。",
     "manage-description": "大小A 的增删改查、版本、复制、发布与可见性，全部在这里",
     "new-agent": "新建智能体",
     "col-version": "版本",
@@ -1212,6 +1253,10 @@
     "mcp-copy-title": "复制完整 MCP 配置（自动包含当前账号专属 API Key）",
     "mcp-copied": "MCP 地址已复制",
     "mcp-config-copied": "完整 MCP 配置已复制",
-    "mcp-copy-error": "签发或复制 MCP 配置失败"
+    "mcp-copy-error": "签发或复制 MCP 配置失败",
+    "chat-endpoint": "对话调用地址（cURL / SSE 流式）",
+    "chat-curl-copy": "复制 cURL 调用",
+    "chat-curl-title": "复制直调 cURL（流式 SSE，含工具/耗时/token 汇总）",
+    "chat-curl-copied": "cURL 调用已复制，粘贴到终端即可流式调用"
   }
 }

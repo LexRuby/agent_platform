@@ -87,6 +87,77 @@ class TestMessageArtifacts:
         assert "<ArtifactPanel agentId={agentId} sessionId={sessionId}" in viewport
 
 
+class TestSrcInvocationPanel:
+    """已发布源智能体必须能找到独立发布物的调用配置。"""
+
+    def test_source_agent_resolves_published_product(self):
+        panel = _src("components/panel/InvocationPanel.tsx")
+        assert "agentShareApi.getChatConfig(agentId)" in panel
+        assert "agentShareApi.publications()" in panel
+        assert "item.source_agent_id === agentId" in panel
+        assert "agentShareApi.getChatConfig(publication.agent_id)" in panel
+        assert "apiKeyApi.create()" in panel
+
+    def test_chat_and_account_share_the_same_publish_dialog(self):
+        chat = _src("pages/chat/index.tsx")
+        account = _src("pages/account/AgentManagement.tsx")
+        panel = _src("components/panel/InvocationPanel.tsx")
+        assert "export function PublishAgentDialog" in account
+        assert "import { PublishAgentDialog } from '@/pages/account/AgentManagement'" in chat
+        assert "open={publishOpen}" in chat
+        assert "onClick={() => setPublishOpen(true)}" in chat
+        assert "agentforge:publication-changed" in account
+        assert "agentforge:publication-changed" in panel
+
+    def test_invocation_follows_the_selected_version(self):
+        panel = _src("components/panel/InvocationPanel.tsx")
+        versions = _src("components/dialog/AgentVersionDialog.tsx")
+        assert "agentVersionApi.list(agentId)" in panel
+        assert "item.source_version === currentVersion" in panel
+        assert "publishedVersion: currentVersion" in panel
+        assert "v{publishedVersion}" in panel
+        assert "agentforge:version-changed" in panel
+        assert "agentforge:version-changed" in versions
+
+    def test_invocation_uses_registered_api_keys(self):
+        panel = "".join(_src("components/panel/InvocationPanel.tsx").split())
+        assert "apiKeyApi.list()" in panel
+        assert "apiKeyApi.reveal(keyId)" in panel
+        assert "setApiKeys(keys)" in panel
+        assert "item.published_id===publishedId" not in panel
+        assert "withApiToken(current,secret.token)" in panel
+        assert "selectCredential" in panel
+
+
+class TestSrcApiKeyManagement:
+    def test_account_has_external_api_key_page(self):
+        account = _src("pages/account/index.tsx")
+        page = _src("pages/account/ApiKeyManagement.tsx")
+        api = _src("api/apiKeys.ts")
+        assert "ApiKeyManagement" in account
+        assert "tab-api-keys" in account
+        assert "apiKeyApi.create" in page
+        assert "apiKeyApi.reveal" in page
+        assert "apiKeyApi.revoke" in page
+        assert "/agent-share/api-keys" in api
+
+    def test_api_keys_and_usage_are_account_level(self):
+        page = _src("pages/account/ApiKeyManagement.tsx")
+        api = _src("api/apiKeys.ts")
+        usage = _src("pages/account/UsageOverview.tsx")
+        assert "selectedPublication" not in page
+        assert "published_id" not in api
+        assert "apiKeyApi.create()" in page
+        assert "api-key-scope-account" in page
+        assert "SourceUsageCard sources={summary.by_source}" in usage
+        assert "source.api_key_id" in usage
+
+    def test_model_name_is_not_truncated(self):
+        page = _src("pages/account/UsageOverview.tsx")
+        assert "max-w-[180px] truncate font-mono" not in page
+        assert "whitespace-normal break-all font-mono" in page
+
+
 class TestSrcChatWidthAlignment:
     """对话列与顶栏同宽对齐（2026-09-07 宽度错位回归锁）。
 
@@ -640,7 +711,7 @@ class TestSrcAccountPage:
             "AgentVersionDialog",      # 版本管理入口（历史版本/发版/冻结）
             "DuplicateDialog",         # 复制：当前配置或任意版本快照分叉
             "agentVersionApi.duplicate",
-            "PublishDialog",           # 发布：版本快照 → 独立产品（重命名）
+            "PublishAgentDialog",      # 发布：版本快照 → 独立产品（重命名）
             "agentShareApi.publish",
             "agentShareApi.publications",  # 我的发布物列表（溯源）
         ):

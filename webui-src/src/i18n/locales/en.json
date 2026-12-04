@@ -648,6 +648,10 @@
     "total-calls": "Calls",
     "input-tokens": "Input",
     "output-tokens": "Output",
+    "source-usage": "Usage by Invocation Source",
+    "source-usage-description": "In-platform usage belongs to the account default. External calls are grouped by the account API Key used. Historical usage is assigned to Platform.",
+    "source": "Source",
+    "source-platform": "Platform (account default)",
     "daily-trend": "Daily Trend"
   },
   "schedule": {
@@ -805,6 +809,25 @@
       "emptyDescription": "Create one on the Knowledge Bases page first.",
       "parametersTitle": "Retrieval settings",
       "parametersDescription": "Knowledge base retrieval settings."
+    },
+    "invocation": {
+      "title": "Invoke",
+      "description": "Call the selected published version over HTTP/SSE and copy an example into your application.",
+      "selectAgent": "Select an agent to view invocation examples",
+      "unpublishedTitle": "The selected version is not published",
+      "unpublishedDescription": "Publish the selected version from … > Publish version. Shared products must remain visible to your account.",
+      "issueCredential": "Generate new API Key",
+      "selectCredential": "Select an account API Key",
+      "credentialWarning": "Examples use <API_TOKEN> as a placeholder. Generate or select an account API Key to fill it in. One key works with every published agent visible to this account.",
+      "credentialReady": "The selected account API Key is included. New keys do not revoke existing keys; revoking a key disables all external calls made with it.",
+      "credentialIssued": "API Key generated and inserted into the examples",
+      "copy": "Copy code",
+      "copied": "Invocation example copied",
+      "copyError": "Copy failed. Select and copy the code manually.",
+      "nodeRequirement": "Requires Node.js 18+. Save as call.mjs and run node call.mjs.",
+      "streamHint": "The SSE stream starts with META (session_id for follow-up calls), followed by text/tool events and a SUMMARY with token usage and duration.",
+      "loadError": "Could not load invocation examples",
+      "loadErrorDescription": "The product publication status could not be confirmed. Please try again."
     },
     "permission": {
       "title": "Permissions",
@@ -1096,7 +1119,8 @@
   },
   "agent-menu": {
     "settings": "Settings",
-    "versions": "Versions / Release",
+    "versions": "Version management",
+    "publish": "Publish version",
     "delete": "Delete agent"
   },
   "workdir": {
@@ -1113,7 +1137,7 @@
   },
   "dialog-agent-version": {
     "title": "Versions · {{name}}",
-    "description": "Release new versions, freeze, or switch between history versions.",
+    "description": "Save versions, freeze, or switch between history versions. Use Publish version for external access.",
     "badgeTooltip": "Current version v{{version}} — click to manage (release/switch/freeze)",
     "currentState": "Current state",
     "frozenBadge": "Frozen v{{version}}",
@@ -1121,7 +1145,7 @@
     "freeze": "Freeze",
     "unfreeze": "Unfreeze (open mode)",
     "frozenHint": "This agent is frozen (version v{{version}}); self-iteration is stopped. Unfreeze to edit or release new versions.",
-    "release": "Release new version",
+    "release": "Save new version",
     "releaseLabelPlaceholder": "Version note (optional), e.g. production",
     "releaseTooltip": "Snapshot the current config as a new version number",
     "historyHeading": "Version history (switching makes the chat use that version's config)",
@@ -1144,6 +1168,23 @@
     "subtitle-loading": "Loading account info…",
     "tab-usage": "Consumption",
     "tab-share": "Agent Management",
+    "tab-api-keys": "API Keys",
+    "api-key-title": "External API Keys",
+    "api-key-description": "Keys belong to this account, not an agent. Use any key with every published agent visible to this account. Separate from internal model credentials.",
+    "api-key-create": "Generate new API Key",
+    "api-key-created": "Account API Key generated",
+    "api-key-created-once": "Store the full key securely. Generating a new key does not revoke existing keys.",
+    "api-key-copied": "API Key copied",
+    "api-key-copy": "Copy full API Key",
+    "api-key-list": "Registered API Keys",
+    "api-key-empty": "No API Keys yet",
+    "api-key-empty-description": "Generate one account-level key for every published agent this account can access.",
+    "api-key-scope": "Scope",
+    "api-key-scope-account": "This account · All agents",
+    "api-key-created-at": "Created at",
+    "api-key-revoke": "Revoke",
+    "api-key-revoke-title": "Revoke API Key",
+    "api-key-revoke-description": "All external calls using this key will immediately stop working.",
     "manage-description": "Full CRUD for Big-A/small-A: versions, duplication, publishing and visibility",
     "new-agent": "New Agent",
     "col-version": "Version",
@@ -1212,6 +1253,10 @@
     "mcp-copy-title": "Copy the complete MCP config with your account API key",
     "mcp-copied": "MCP endpoint copied",
     "mcp-config-copied": "Complete MCP config copied",
-    "mcp-copy-error": "Could not issue or copy the MCP config"
+    "mcp-copy-error": "Could not issue or copy the MCP config",
+    "chat-endpoint": "Chat endpoint (cURL / SSE streaming)",
+    "chat-curl-copy": "Copy cURL call",
+    "chat-curl-title": "Copy the cURL call (streaming SSE with tools / duration / token summary)",
+    "chat-curl-copied": "cURL call copied; paste into a terminal to start streaming"
   }
 }

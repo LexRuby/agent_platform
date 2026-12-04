@@ -1,5 +1,6 @@
 import { client } from './client';
 import type {
+        ChatPublicationConfig,
         MCPPublicationConfig,
         PublicationInfo,
         PublicationUsage,
@@ -52,11 +53,25 @@ export const agentShareApi = {
         publications: () =>
                 client.get<{ publications: PublicationInfo[] }>('/agent-share/pubs'),
 
-        /** 签发当前账号、当前发布物 scoped token 并返回完整 MCP 配置。 */
+        /** 复用或签发当前账号的账户级 API Key，并返回完整 MCP 配置。 */
         createMcpConfig: (publishedId: string) =>
                 client.post<MCPPublicationConfig>(
                         `/agent-share/mcp/${publishedId}/config`,
                         undefined,
+                ),
+
+        /** 预览直调示例，不签发或轮换已有凭证。 */
+        getChatConfig: (publishedId: string) =>
+                client.get<ChatPublicationConfig>(
+                        `/agent-share/chat/${publishedId}/config`,
+                        { issue: 'false' },
+                        { silent: true },
+                ),
+
+        /** 复用或签发账户级 API Key，并返回 cURL/SSE 调用示例。 */
+        createChatConfig: (publishedId: string) =>
+                client.get<ChatPublicationConfig>(
+                        `/agent-share/chat/${publishedId}/config`,
                 ),
 
         /** 我的发布物使用统计（发布者视角：跨用户聚合「大A及团队」整体消耗）。 */

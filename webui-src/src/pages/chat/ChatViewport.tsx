@@ -7,6 +7,7 @@ import {
 	PanelRight,
 	PanelRightClose,
 	RotateCw,
+	Terminal,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -29,6 +30,7 @@ import { ArchiveDialog } from '@/components/dialog/ArchiveDialog';
 import { CreateCredentialDialog } from '@/components/dialog/CreateCredentialDialog';
 import { DeleteDialog } from '@/components/dialog/DeleteDialog';
 import { ArtifactPanel } from '@/components/panel/ArtifactPanel';
+import { InvocationPanel } from '@/components/panel/InvocationPanel';
 import { KnowledgeBasePanel } from '@/components/panel/KnowledgeBasePanel';
 import { McpPanel } from '@/components/panel/McpPanel';
 import { AgentSkillsPanel } from '@/components/panel/AgentSkillsPanel';
@@ -101,7 +103,7 @@ const PANEL_LAYOUT_KEY = 'chat_panel_layout';
 /**
  * localStorage key for the chat layout mode (2026-09-07 用户布局重构)：
  * - focused（默认）：完整对话在中间；右侧栏上=团队工作流驾驶舱
- *   （TeamFlowPanel），下=资源面板（MCP/技能/知识库 Tab）
+ *   （TeamFlowPanel），下=资源与调用面板（MCP/技能/知识库/产物/调用 Tab）
  * - classic：旧布局——TeamFlowPanel 在对话区顶部，右侧 dock 面板
  *   由右上角菜单开关
  */
@@ -119,6 +121,7 @@ const KNOWN_PANELS: Record<PanelKey, true> = {
 	mcp: true,
 	skill: true,
 	knowledge: true,
+	invocation: true,
 };
 
 /**
@@ -550,6 +553,7 @@ export function ChatViewport({
 				/>
 			),
 			artifacts: <ArtifactPanel agentId={agentId} sessionId={sessionId} />,
+			invocation: <InvocationPanel agentId={agentId} />,
 		}),
 		[
 			mcps,
@@ -608,6 +612,11 @@ export function ChatViewport({
 				icon: <Database className="size-4" />,
 				actions: knowledgeActions,
 				content: resourceContent.knowledge,
+			},
+			invocation: {
+				title: t('panel.invocation.title'),
+				icon: <Terminal className="size-4" />,
+				content: resourceContent.invocation,
 			},
 		}),
 		[t, resourceContent, knowledgeActions],
@@ -1149,6 +1158,14 @@ export function ChatViewport({
 													<Database />
 													{t('panel.knowledge.title')}
 												</DropdownMenuCheckboxItem>
+												<DropdownMenuCheckboxItem
+													checked={isPanelOpen('invocation')}
+													onCheckedChange={() => togglePanel('invocation')}
+													onSelect={(e) => e.preventDefault()}
+												>
+													<Terminal />
+													{t('panel.invocation.title')}
+												</DropdownMenuCheckboxItem>
 											</DropdownMenuContent>
 										</DropdownMenu>
 									)}
@@ -1324,6 +1341,7 @@ export function ChatViewport({
 									skill={resourceContent.skill}
 									knowledge={resourceContent.knowledge}
 									artifacts={resourceContent.artifacts}
+									invocation={resourceContent.invocation}
 									knowledgeActions={knowledgeActions}
 									mcpCount={mcps.length}
 									skillCount={agentSkills.length}

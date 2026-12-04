@@ -18,7 +18,7 @@ import { Separator } from '@/components/ui/separator';
  * 顶栏的 PermissionModeSelect 控制；剩余"加载的资源"三类在
  * 专注布局中常驻右侧资源面板，经典布局中仍可从这里 dock。
  */
-export type PanelKey = 'mcp' | 'skill' | 'knowledge';
+export type PanelKey = 'mcp' | 'skill' | 'knowledge' | 'invocation';
 
 /**
  * The presentation of a single panel: header chrome plus its already

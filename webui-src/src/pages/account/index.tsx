@@ -7,6 +7,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useTranslation } from '@/i18n/useI18n';
 
 import { AgentManagement } from './AgentManagement';
+import { ApiKeyManagement } from './ApiKeyManagement';
 import { UsageOverview } from './UsageOverview';
 
 /**
@@ -16,6 +17,7 @@ import { UsageOverview } from './UsageOverview';
  * 大小A 的可见性"：
  * - 消费概览：产品维度用量（大A及team 整体 / 独立小A）+ 模型拆分
  * - 发布管理：我封装/发布的大A、小A 的可见性控制 + 共享给我
+ * - API Key：当前账号对外调用 Key 的生成、查看与吊销（与模型凭证分离）
  */
 export function AccountPage() {
 	const { t } = useTranslation();
@@ -51,17 +53,21 @@ export function AccountPage() {
 				</div>
 				<Separator />
 
-				{/* 主体：消费概览 / 发布管理 双 Tab */}
+				{/* 主体：消费概览 / 发布管理 / API Key */}
 				<Tabs defaultValue="usage" className="flex min-h-0 flex-1 flex-col gap-4 px-6 pt-4">
 					<TabsList className="w-fit">
 						<TabsTrigger value="usage">{t('account.tab-usage')}</TabsTrigger>
 						<TabsTrigger value="share">{t('account.tab-share')}</TabsTrigger>
+						<TabsTrigger value="api-keys">{t('account.tab-api-keys')}</TabsTrigger>
 					</TabsList>
 					<TabsContent value="usage" className="min-h-0 flex-1 overflow-y-auto pb-6">
 						<UsageOverview />
 					</TabsContent>
 					<TabsContent value="share" className="min-h-0 flex-1 overflow-y-auto pb-6">
 						<AgentManagement />
+					</TabsContent>
+					<TabsContent value="api-keys" className="min-h-0 flex-1 overflow-y-auto pb-6">
+						<ApiKeyManagement />
 					</TabsContent>
 				</Tabs>
 			</main>

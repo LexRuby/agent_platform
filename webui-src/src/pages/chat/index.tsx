@@ -10,6 +10,7 @@ import {
 	MessageSquareDashed,
 	Pencil,
 	Plus,
+	Rocket,
 	Settings2,
 	Trash2,
 } from 'lucide-react';
@@ -57,6 +58,7 @@ import {
 } from '@/components/ui/sidebar';
 import { AudioProvider } from '@/context/AudioContext';
 import { useAgents } from '@/hooks/useAgents';
+import { PublishAgentDialog } from '@/pages/account/AgentManagement';
 import { useSessions } from '@/hooks/useSessions';
 import { useTranslation } from '@/i18n/useI18n.ts';
 
@@ -111,7 +113,8 @@ const ChatPageInner = () => {
 
 	const { isMobile, setOpen, setOpenMobile } = useSidebar();
 	const [editOpen, setEditOpen] = useState(false);
-    const [versionOpen, setVersionOpen] = useState(false);
+	const [versionOpen, setVersionOpen] = useState(false);
+	const [publishOpen, setPublishOpen] = useState(false);
 	// Tour gate: the agent list must finish its first load before the tour
 	// may decide "this is a first-time visitor" — otherwise every returning
 	// user reads as new (counts still 0) and the spotlight overlay locks
@@ -313,6 +316,10 @@ const ChatPageInner = () => {
 									<DropdownMenuItem onClick={() => setVersionOpen(true)}>
 										<History />
 										{t('agent-menu.versions')}
+									</DropdownMenuItem>
+									<DropdownMenuItem onClick={() => setPublishOpen(true)}>
+										<Rocket />
+										{t('agent-menu.publish')}
 									</DropdownMenuItem>
 									<DropdownMenuItem
 										onClick={() => setDeleteOpen(true)}
@@ -565,6 +572,12 @@ const ChatPageInner = () => {
 						onOpenChange={setVersionOpen}
 						agent={selectedAgent}
 						onUpdated={refetchAgents}
+					/>
+					<PublishAgentDialog
+						open={publishOpen}
+						onOpenChange={setPublishOpen}
+						agent={selectedAgent}
+						onDone={() => void refetchAgents()}
 					/>
 					<DeleteDialog
 						open={deleteOpen}

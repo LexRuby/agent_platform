@@ -14,6 +14,7 @@ import {
 	Users,
 	X,
 	Activity,
+	Terminal,
 	Wrench,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -447,7 +448,7 @@ function DuplicateDialog({
 
 // ─── 版本发布对话框：版本快照 → 独立对外产品（重命名）+ 共享 ─────────────────
 
-function PublishDialog({
+export function PublishAgentDialog({
 	open,
 	onOpenChange,
 	agent,
@@ -526,6 +527,11 @@ function PublishDialog({
 			setPublication(res);
 			toast.success(t('account.pub-toast', { name: res.display_name, url: res.mcp_url }));
 			onDone();
+			window.dispatchEvent(
+				new CustomEvent('agentforge:publication-changed', {
+					detail: { agentId: agent.id },
+				}),
+			);
 		} finally {
 			setSubmitting(false);
 		}
@@ -543,6 +549,18 @@ function PublishDialog({
 				throw new Error('copy failed');
 			}
 			toast.success(t('account.mcp-config-copied'));
+		} catch {
+			toast.error(t('account.mcp-copy-error'));
+		}
+	};
+
+	const copyChatCurl = async (publishedId: string) => {
+		try {
+			const { curl } = await agentShareApi.createChatConfig(publishedId);
+			if (!(await copyToClipboard(curl))) {
+				throw new Error('copy failed');
+			}
+			toast.success(t('account.chat-curl-copied'));
 		} catch {
 			toast.error(t('account.mcp-copy-error'));
 		}
@@ -572,6 +590,12 @@ function PublishDialog({
 									{publication.mcp_url}
 								</div>
 							</div>
+							<div className="space-y-1">
+								<Label>{t('account.chat-endpoint')}</Label>
+								<div className="break-all rounded-md border bg-background px-3 py-2 font-mono text-xs">
+									{publication.chat_url}
+								</div>
+							</div>
 							<div className="grid grid-cols-2 gap-3 text-sm">
 								<div>
 									<div className="text-xs text-muted-foreground">{t('account.mcp-transport')}</div>
@@ -584,6 +608,10 @@ function PublishDialog({
 							</div>
 						</div>
 						<DialogFooter>
+							<Button onClick={() => void copyChatCurl(publication.agent_id)}>
+								<Terminal className="size-3.5" />
+								{t('account.chat-curl-copy')}
+							</Button>
 							<Button onClick={() => void copyMcpConfig(publication.agent_id)}>
 								<Copy className="size-3.5" />
 								{t('account.mcp-copy-config')}
@@ -769,7 +797,7 @@ function PublishDialog({
  * - 编辑（EditAgentDialog）/ 版本管理（AgentVersionDialog：历史版本/
  *   发布新版本/冻结/切换）
  * - 复制（DuplicateDialog：从当前配置或任意版本快照分叉）
- * - 发布版本（PublishDialog：版本快照 → 独立对外产品，可重命名——
+ * - 发布版本（PublishAgentDialog：版本快照 → 独立对外产品，可重命名——
  *   同一智能体的 v2/v3 可分别发布给不同账号）
  * - 可见性（ShareSettingDialog：私有/指定账号/全部可见）
  * - 我的发布物（独立产品列表 + 溯源）
@@ -790,6 +818,18 @@ export function AgentManagement() {
 				throw new Error('copy failed');
 			}
 			toast.success(t('account.mcp-config-copied'));
+		} catch {
+			toast.error(t('account.mcp-copy-error'));
+		}
+	};
+
+	const copyChatCurl = async (publishedId: string) => {
+		try {
+			const { curl } = await agentShareApi.createChatConfig(publishedId);
+			if (!(await copyToClipboard(curl))) {
+				throw new Error('copy failed');
+			}
+			toast.success(t('account.chat-curl-copied'));
 		} catch {
 			toast.error(t('account.mcp-copy-error'));
 		}
@@ -1073,6 +1113,15 @@ export function AgentManagement() {
 									<Button
 										size="sm"
 										variant="outline"
+										title={t('account.chat-curl-title')}
+										onClick={() => void copyChatCurl(p.agent_id)}
+									>
+										<Terminal className="size-3.5" />
+										{t('account.chat-curl-copy')}
+									</Button>
+									<Button
+										size="sm"
+										variant="outline"
 										title={t('account.mcp-copy-title')}
 										onClick={() => void copyMcpConfig(p.agent_id)}
 									>
@@ -1173,7 +1222,7 @@ export function AgentManagement() {
 				/>
 			)}
 			{publishing && (
-				<PublishDialog
+				<PublishAgentDialog
 					open
 					onOpenChange={(open) => !open && setPublishing(null)}
 					agent={publishing}

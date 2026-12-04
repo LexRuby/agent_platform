@@ -27,9 +27,10 @@ interface Props {
 
 /**
  * 版本管理对话框（发版中心）：
- * - 「发布新版本」：把当前配置固化为 vN（研发完成后的发版动作）
- * - 「冻结」：封板当前版本，停止自我迭代（对外提供服务形态）
+ * - 「保存新版本」：把当前配置固化为 vN（研发完成后的存版动作）
+ * - 「冻结」：封板当前版本，停止自我迭代
  * - 版本列表：每个历史版本可一键「切换到此版本」（切换后对话即用该版配置）
+ * - 对外发布与账号中心共用 PublishAgentDialog，不在此复制发布逻辑。
  */
 export function AgentVersionDialog({ open, onOpenChange, agent, onUpdated }: Props) {
 	const { t } = useTranslation();
@@ -67,6 +68,11 @@ export function AgentVersionDialog({ open, onOpenChange, agent, onUpdated }: Pro
 		try {
 			const s = await op();
 			setStatus(s);
+			window.dispatchEvent(
+				new CustomEvent('agentforge:version-changed', {
+					detail: { agentId: agent.id, currentVersion: s.current_version },
+				}),
+			);
 			await refetch();
 			onUpdated?.();
 			if (closeOnDone) onOpenChange(false);
@@ -147,7 +153,7 @@ export function AgentVersionDialog({ open, onOpenChange, agent, onUpdated }: Pro
 							</Button>
 						</div>
 
-						{/* 发版（发布新版本） */}
+						{/* 发版（保存版本快照；对外发布使用共用发布对话框） */}
 						<div className="flex items-center gap-2 rounded-md border px-3 py-2">
 							<Input
 								className="h-8 flex-1"
