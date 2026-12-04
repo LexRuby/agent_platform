@@ -35,6 +35,11 @@ class ChatStorage:
         return self.agents.get((user, agent_id))
 
 
+def _json_frame(frame):
+    line = next(line for line in frame.splitlines() if line.startswith("data: "))
+    return json.loads(line[6:])
+
+
 class FakeBus:
     def __init__(self, events=None, replay=None):
         self.events = events or []
@@ -138,7 +143,7 @@ class TestSSEEvents:
              "finished_reason": "stop"},
         ])
         frames = [
-            json.loads(f[6:])
+            _json_frame(f)
             for f in asyncio.run(_collect(bus, run))
         ]
         assert frames[0]["type"] == "META"
@@ -169,9 +174,12 @@ class TestSSEEvents:
                 {"type": "REPLY_END", "reply_id": "new"},
             ],
         )
-        run = {"run_id": "r2", "session_id": "s1", "published_id": "pub1"}
+        run = {
+            "run_id": "r2", "session_id": "s1", "published_id": "pub1",
+            "event_cursor": "3-0",
+        }
         frames = [
-            json.loads(frame[6:])
+            _json_frame(frame)
             for frame in asyncio.run(_collect(bus, run))
         ]
         assert [frame["type"] for frame in frames] == [
@@ -192,7 +200,7 @@ class TestSSEEvents:
         ])
         run = {"run_id": "r2", "session_id": "s1", "published_id": "pub1"}
         frames = [
-            json.loads(frame[6:])
+            _json_frame(frame)
             for frame in asyncio.run(_collect_with_replay(bus, run, current_events))
         ]
         assert [frame["type"] for frame in frames] == [
@@ -277,11 +285,15 @@ class TestChatConfig:
         created = client.post("/agent-share/api-keys")
         assert created.status_code == 200
         key = created.json()
-        assert set(key) == {"id", "created_at", "token", "auth"}
+        assert {"id", "created_at", "token", "auth", "name", "status"} <= set(key)
         assert key["token"].startswith("af_mcp_")
+        assert key["name"] == "默认 API Key"
 
         listed = client.get("/agent-share/api-keys").json()["keys"]
-        assert listed == [{"id": key["id"], "created_at": key["created_at"]}]
+        assert len(listed) == 1
+        assert listed[0]["id"] == key["id"]
+        assert listed[0]["created_at"] == key["created_at"]
+        assert "token" not in listed[0]
         revealed = client.post(f"/agent-share/api-keys/{key['id']}/reveal")
         assert revealed.status_code == 200
         assert revealed.json()["token"] == key["token"]
@@ -402,7 +414,7 @@ class TestChatStream:
         )
         assert resp.status_code == 200
         assert resp.headers["content-type"].startswith("text/event-stream")
-        frames = [json.loads(f[6:]) for f in resp.text.split("\n\n") if f.startswith("data: ")]
+        frames = [_json_frame(f) for f in resp.text.split("\n\n") if "data: " in f]
         assert [f["type"] for f in frames] == [
             "META", "REPLY_START", "MODEL_CALL_START", "MODEL_CALL_END",
             "TOOL_CALL_START", "TEXT_BLOCK_DELTA", "REPLY_END", "SUMMARY",
@@ -480,9 +492,9 @@ class TestChatStream:
         )
         assert resp.status_code == 200
         frames = [
-            json.loads(frame[6:])
+            _json_frame(frame)
             for frame in resp.text.split("\n\n")
-            if frame.startswith("data: ")
+            if "data: " in frame
         ]
         assert [frame["type"] for frame in frames] == [
             "META", "REPLY_START", "TEXT_BLOCK_DELTA", "REPLY_END", "SUMMARY",
@@ -496,3 +508,95 @@ class TestChatStream:
         assert client.post(
             "/agent-share/chat/pub1", json={"task": "   "}, headers=headers,
         ).status_code == 422
+
+
+class TestInvocationReliability:
+    def test_named_key_expiry_usage_and_audit(self, chat_env):
+        storage, client, _, _ = chat_env
+        client.post("/auth/login", json={"username": "bob", "password": "pw"})
+        created = client.post("/agent-share/api-keys", json={
+            "name": "官网后端", "description": "生产环境", "expires_in_days": 30,
+        })
+        assert created.status_code == 200
+        key = created.json()
+        assert key["name"] == "官网后端"
+        assert key["description"] == "生产环境"
+        assert key["expires_at"]
+        assert asyncio.run(auth_mod.resolve_account_api_key(key["token"])) == "bob"
+        listed = client.get("/agent-share/api-keys").json()["keys"][0]
+        assert listed["use_count"] == 1
+        assert listed["last_used_at"]
+        actions = [
+            event["action"]
+            for event in client.get("/agent-share/api-keys/audit").json()["events"]
+        ]
+        assert "created" in actions
+
+        record_key = auth_mod.MCP_TOKEN_PREFIX + key["id"]
+        record = json.loads(asyncio.run(storage._client.get(record_key)))
+        record["expires_at"] = "2000-01-01T00:00:00+00:00"
+        asyncio.run(storage._client.set(record_key, json.dumps(record)))
+        assert asyncio.run(auth_mod.resolve_account_api_key(key["token"])) is None
+        replacement = asyncio.run(auth_mod.get_or_create_account_api_key("bob"))
+        assert replacement != key["token"]
+
+    def test_rate_limit_returns_429(self, chat_env, monkeypatch):
+        storage, client, _, _ = chat_env
+        _share(storage)
+        monkeypatch.setattr(auth_mod, "API_KEY_RATE_LIMIT", 1)
+        headers = _issue_token("bob")
+        first = client.post(
+            "/agent-share/chat/pub1/v2", json={"task": " "}, headers=headers,
+        )
+        second = client.post(
+            "/agent-share/chat/pub1/v2", json={"task": " "}, headers=headers,
+        )
+        assert first.status_code == 422
+        assert second.status_code == 429
+        assert second.headers["retry-after"] == "60"
+
+    def test_resume_stream_replays_after_cursor(self, chat_env):
+        storage, client, app, _ = chat_env
+        _share(storage)
+        run = {
+            "run_id": "r-resume", "session_id": "s-resume", "published_id": "pub1",
+            "event_cursor": None,
+        }
+        asyncio.run(storage._client.set(
+            "agentforge:share:mcp-run:bob:pub1:r-resume", json.dumps(run),
+        ))
+        app.state.message_bus = FakeBus(replay=[
+            ("1-0", {"type": "REPLY_START"}),
+            ("2-0", {"type": "TEXT_BLOCK_DELTA", "delta": "前半"}),
+            ("3-0", {"type": "TEXT_BLOCK_DELTA", "delta": "后半"}),
+            ("4-0", {"type": "REPLY_END"}),
+        ])
+        response = client.get(
+            "/agent-share/chat/pub1/runs/r-resume/stream",
+            headers={**_issue_token("bob"), "Last-Event-ID": "2-0"},
+        )
+        assert response.status_code == 200
+        frames = [
+            _json_frame(frame) for frame in response.text.split("\n\n")
+            if "data: " in frame
+        ]
+        assert [frame.get("delta") for frame in frames if frame["type"] == "TEXT_BLOCK_DELTA"] == ["后半"]
+
+    def test_timeout_has_explicit_event_and_summary(self, monkeypatch):
+        class SilentBus(FakeBus):
+            async def subscribe(self, key, on_ready=None):
+                if on_ready is not None:
+                    on_ready()
+                await asyncio.Future()
+                yield {}
+
+        monkeypatch.setattr("app.agent_share_chat._RUN_DEADLINE_SECS", 0)
+        monkeypatch.setattr("app.agent_share_chat._HEARTBEAT_INTERVAL_SECS", 0.001)
+        run = {"run_id": "slow", "session_id": "s1", "published_id": "pub1"}
+        frames = [
+            _json_frame(frame) for frame in asyncio.run(_collect(SilentBus(), run))
+            if "data: " in frame
+        ]
+        assert [frame["type"] for frame in frames] == ["META", "RUN_TIMEOUT", "SUMMARY"]
+        assert frames[-1]["finished_reason"] == "timeout"
+        assert frames[-1]["error"]

@@ -42,6 +42,11 @@ SESS_PREFIX = "agentforge:sess:"
 MCP_TOKEN_PREFIX = "agentforge:mcp-token:"
 MCP_TOKEN_USER_PREFIX = "agentforge:mcp-token-user:"
 MCP_TOKEN_VALUE_PREFIX = "af_mcp_"
+MCP_TOKEN_AUDIT_PREFIX = "agentforge:mcp-token-audit:"
+MCP_TOKEN_LAST_USED_KEY = "agentforge:mcp-token-last-used"
+MCP_TOKEN_USE_COUNT_KEY = "agentforge:mcp-token-use-count"
+MCP_TOKEN_RATE_PREFIX = "agentforge:mcp-token-rate:"
+API_KEY_RATE_LIMIT = int(os.environ.get("AGENTFORGE_API_KEY_RATE_LIMIT", "120"))
 
 # 放行规则：认证端点、登录页与静态资源（未登录可访问）
 STATIC_EXACT = {"/login", "/health", "/agentforge.svg", "/favicon.ico"}
@@ -167,6 +172,19 @@ def _mcp_token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def _api_key_record_expired(record: dict) -> bool:
+    expires_at = record.get("expires_at")
+    if not expires_at:
+        return False
+    try:
+        expiry = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    if expiry.tzinfo is None:
+        expiry = expiry.replace(tzinfo=timezone.utc)
+    return expiry <= datetime.now(timezone.utc)
+
+
 async def _active_mcp_token_records(username: str) -> dict[str, dict]:
     """读取用户 token 索引，同时清理丢失、损坏或串账号的记录。"""
     redis = _redis()
@@ -192,19 +210,51 @@ async def _active_mcp_token_records(username: str) -> dict[str, dict]:
     return records
 
 
-async def create_account_api_key(username: str) -> str:
+async def _audit_api_key(username: str, digest: str, action: str) -> None:
+    entry = {
+        "action": action, "key_id": digest,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    key = MCP_TOKEN_AUDIT_PREFIX + username
+    async with _redis().pipeline(transaction=True) as pipe:
+        pipe.lpush(key, json.dumps(entry, ensure_ascii=False))
+        pipe.ltrim(key, 0, 199)
+        await pipe.execute()
+
+
+async def list_api_key_audit(username: str, limit: int = 50) -> list[dict]:
+    rows = await _redis().lrange(MCP_TOKEN_AUDIT_PREFIX + username, 0, limit - 1)
+    result = []
+    for raw in rows:
+        try:
+            result.append(json.loads(raw))
+        except (TypeError, ValueError):
+            continue
+    return result
+
+
+async def create_account_api_key(
+    username: str,
+    name: str = "",
+    description: str = "",
+    expires_at: str | None = None,
+) -> str:
     """签发账户级 API Key；同一账号可同时保留多个有效 Key。"""
     token = MCP_TOKEN_VALUE_PREFIX + secrets.token_urlsafe(32)
     digest = _mcp_token_hash(token)
     record = {
         "user": username,
         "created_at": datetime.now(timezone.utc).isoformat(),
+        "name": name.strip()[:50] or "默认 API Key",
+        "description": description.strip()[:200],
+        "expires_at": expires_at,
         "token": token,
     }
     async with _redis().pipeline(transaction=True) as pipe:
         pipe.set(MCP_TOKEN_PREFIX + digest, json.dumps(record))
         pipe.sadd(MCP_TOKEN_USER_PREFIX + username, digest)
         await pipe.execute()
+    await _audit_api_key(username, digest, "created")
     return token
 
 
@@ -214,6 +264,7 @@ async def get_or_create_account_api_key(username: str) -> str:
     readable = [
         record for record in records.values()
         if isinstance(record.get("token"), str) and record["token"]
+        and not _api_key_record_expired(record)
     ]
     if readable:
         readable.sort(key=lambda record: record.get("created_at") or "", reverse=True)
@@ -236,6 +287,30 @@ async def revoke_account_api_key(username: str, digest: str) -> bool:
         pipe.delete(key)
         pipe.srem(MCP_TOKEN_USER_PREFIX + username, digest)
         await pipe.execute()
+    await _audit_api_key(username, digest, "revoked")
+    return True
+
+
+async def update_account_api_key(
+    username: str, digest: str, name: str, description: str,
+    expires_at: str | None,
+) -> bool:
+    redis = _redis()
+    key = MCP_TOKEN_PREFIX + digest
+    raw = await redis.get(key)
+    try:
+        record = json.loads(raw) if raw else None
+    except (TypeError, ValueError):
+        record = None
+    if not isinstance(record, dict) or record.get("user") != username:
+        return False
+    record.update({
+        "name": name.strip()[:50] or "默认 API Key",
+        "description": description.strip()[:200],
+        "expires_at": expires_at,
+    })
+    await redis.set(key, json.dumps(record, ensure_ascii=False))
+    await _audit_api_key(username, digest, "updated")
     return True
 
 
@@ -252,7 +327,32 @@ async def resolve_account_api_key(token: str) -> str | None:
         return None
     if not isinstance(record, dict):
         return None
+    if _api_key_record_expired(record):
+        return None
+    digest = _mcp_token_hash(token)
+    now = datetime.now(timezone.utc).isoformat()
+    async with _redis().pipeline(transaction=True) as pipe:
+        pipe.hset(MCP_TOKEN_LAST_USED_KEY, digest, now)
+        pipe.hincrby(MCP_TOKEN_USE_COUNT_KEY, digest, 1)
+        await pipe.execute()
     return record.get("user") or None
+
+
+class ApiKeyRateLimitExceeded(Exception):
+    pass
+
+
+async def check_account_api_key_rate_limit(digest: str) -> None:
+    if API_KEY_RATE_LIMIT <= 0:
+        return
+    window = int(datetime.now(timezone.utc).timestamp() // 60)
+    key = f"{MCP_TOKEN_RATE_PREFIX}{digest}:{window}"
+    async with _redis().pipeline(transaction=True) as pipe:
+        pipe.incr(key)
+        pipe.expire(key, 120, nx=True)
+        count, _ = await pipe.execute()
+    if count > API_KEY_RATE_LIMIT:
+        raise ApiKeyRateLimitExceeded
 
 
 _LOGIN_HTML = (Path(__file__).parent / "login.html").read_text(encoding="utf-8")
@@ -297,16 +397,17 @@ class AuthMiddleware:
         # 发布物直调端点（含可选 /vN 版本路径）同 MCP 走账户级
         # Bearer API Key；/config 子路径仍走 cookie。
         is_chat_api = (
-            len(mcp_parts) == 4 and mcp_parts[1:3] == ["agent-share", "chat"]
-            and bool(mcp_parts[3])
-        ) or (
-            len(mcp_parts) == 5 and mcp_parts[1:3] == ["agent-share", "chat"]
-            and bool(mcp_parts[3]) and mcp_parts[4].startswith("v")
+            len(mcp_parts) >= 4 and mcp_parts[1:3] == ["agent-share", "chat"]
+            and bool(mcp_parts[3]) and mcp_parts[-1] != "config"
         )
         allow_bearer = is_mcp_protocol or is_chat_api
-        username, source = await self._session_user(
-            scope, allow_mcp=allow_bearer,
-        )
+        try:
+            username, source = await self._session_user(
+                scope, allow_mcp=allow_bearer,
+            )
+        except ApiKeyRateLimitExceeded:
+            await _send_rate_limited(send)
+            return
         if username is None:
             # 浏览器导航（GET + Accept: text/html）一律 307 → /login：
             # 只跳 / 的话，未登录直接打开/刷新 /chat、/mcp 等深链接会看到
@@ -352,6 +453,8 @@ class AuthMiddleware:
                         if username
                         else USAGE_SOURCE_PLATFORM
                     )
+                    if username:
+                        await check_account_api_key_rate_limit(source)
                     return username, source
                 if scheme.lower() != "basic" or not credential:
                     return None, USAGE_SOURCE_PLATFORM
@@ -395,6 +498,23 @@ async def _send_unauthorized(send) -> None:
         "body": json.dumps(
             {"detail": "未登录或会话已过期，请访问 /login"},
             ensure_ascii=False,
+        ).encode(),
+    })
+
+
+async def _send_rate_limited(send) -> None:
+    await send({
+        "type": "http.response.start",
+        "status": 429,
+        "headers": [
+            (b"content-type", b"application/json; charset=utf-8"),
+            (b"retry-after", b"60"),
+        ],
+    })
+    await send({
+        "type": "http.response.body",
+        "body": json.dumps(
+            {"detail": "API Key 调用过于频繁，请稍后重试"}, ensure_ascii=False,
         ).encode(),
     })
 
