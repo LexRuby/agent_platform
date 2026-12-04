@@ -147,7 +147,7 @@ class TestSrcApiKeyManagement:
         usage = _src("pages/account/UsageOverview.tsx")
         assert "selectedPublication" not in page
         assert "published_id" not in api
-        assert "apiKeyApi.create()" in page
+        assert "apiKeyApi.create({" in page
         assert "api-key-scope-account" in page
         assert "SourceUsageCard sources={summary.by_source}" in usage
         assert "source.api_key_id" in usage
@@ -313,7 +313,7 @@ class TestSrcAssetReloadGuard:
     """动态 import 失败自愈刷新（2026-09-04 事故）：部署新版后，已打开的
     旧页面懒加载旧 hash chunk 404 → "Failed to fetch dynamically imported
     module" 页面崩溃。main.tsx 全局捕获后自动 reload（sessionStorage
-    防死循环），build 脚本 assets 增量保留旧 chunk 双保险。"""
+    防死循环），build 脚本按 manifest 保留最近完整版本双保险。"""
 
     def test_main_has_asset_reload_guard(self):
         """main.tsx 必须含自愈刷新：错误识别 + 防死循环标记 + load 清除。"""
@@ -324,11 +324,11 @@ class TestSrcAssetReloadGuard:
         assert 'addEventListener("load"' in t or "addEventListener('load'" in t
 
     def test_build_script_keeps_old_assets(self):
-        """build_webui.sh 不得 rm -rf 产物目录（旧 chunk 需保留给已打开
-        的旧页面），必须增量覆盖部署。"""
+        """build_webui.sh 不得 rm -rf 产物目录，必须增量部署并按清单清理。"""
         script = (_BASE_DIR / "scripts" / "build_webui.sh").read_text(encoding="utf-8")
         assert "rm -rf" not in script, "禁止整目录删除：旧 hash chunk 被删会让已打开页面崩溃"
         assert "mkdir -p" in script and "cp -r dist/*" in script
+        assert "cleanup_webui_assets.py" in script
 
 
 class TestSrcSameOrigin:
@@ -1673,3 +1673,45 @@ class TestArtifactViewerDialog:
             ),
         )
         assert zh["panel"]["teamFlow"]["viewArtifact"] == "查看全文"
+
+
+class TestWebuiAssetRetention:
+    def _build(self, root: Path, version: int, keep: int = 3) -> int:
+        from scripts.cleanup_webui_assets import cleanup_webui_assets
+
+        dist = root / f"dist-{version}"
+        (dist / ".vite").mkdir(parents=True)
+        (dist / "assets").mkdir()
+        asset = f"assets/app-v{version}.js"
+        (dist / asset).write_text(str(version), encoding="utf-8")
+        (dist / "index.html").write_text(f'<script src="/{asset}"></script>', encoding="utf-8")
+        (dist / ".vite" / "manifest.json").write_text(json.dumps({
+            f"src/app-v{version}.ts": {"file": asset},
+        }), encoding="utf-8")
+        out = root / "webui"
+        out.mkdir(exist_ok=True)
+        for path in dist.rglob("*"):
+            if path.is_file():
+                target = out / path.relative_to(dist)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(path.read_bytes())
+        return cleanup_webui_assets(out, dist, keep)
+
+    def test_first_build_protects_untracked_legacy_assets(self, tmp_path):
+        webui = tmp_path / "webui"
+        (webui / "assets").mkdir(parents=True)
+        legacy = webui / "assets" / "legacy.js"
+        legacy.write_text("old", encoding="utf-8")
+        self._build(tmp_path, 1)
+        assert legacy.exists()
+
+    def test_only_assets_outside_retained_manifests_are_removed(self, tmp_path):
+        for version in range(1, 6):
+            self._build(tmp_path, version)
+        webui = tmp_path / "webui"
+        assert not (webui / "assets" / "app-v1.js").exists()
+        assert not (webui / "assets" / "app-v2.js").exists()
+        assert (webui / "assets" / "app-v3.js").exists()
+        assert (webui / "assets" / "app-v4.js").exists()
+        assert (webui / "assets" / "app-v5.js").exists()
+        assert len(list((webui / ".webui-releases").glob("*.json"))) == 3

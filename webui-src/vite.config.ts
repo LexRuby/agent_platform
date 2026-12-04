@@ -54,4 +54,7 @@ export default defineConfig({
 	optimizeDeps: {
 		include: ['mime-types'],
 	},
+	build: {
+		manifest: true,
+	},
 });

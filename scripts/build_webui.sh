@@ -26,11 +26,10 @@ npm run build
 
 # 增量部署（禁止整目录删除！）：
 # - index.html 直接被新文件覆盖（响应带 no-cache，刷新即新版）
-# - assets 按内容 hash 命名，新旧文件名不冲突，旧文件保留——
-#   部署前已在浏览器里打开的旧页面仍能懒加载到旧 chunk，
-#   否则会 "Failed to fetch dynamically imported module" 页面崩溃
-#   （2026-09-04 用户点击技能详情报错，另有前端自愈刷新兜底）
-# - 需要彻底清理历史 assets 时手动删除整个 webui/ 目录后重跑本脚本
+# - assets 按内容 hash 命名，部署不中断已打开页面的懒加载。
+# - Vite manifest 记录每版直接/间接资源；只清理超出保留数的完整旧版本。
 mkdir -p "$OUT"
 cp -r dist/* "$OUT/"
-echo "已更新 $OUT（assets 增量保留，旧 chunk 不删除）"
+python "$ROOT/scripts/cleanup_webui_assets.py" "$OUT" "$SRC/dist" \
+    --keep "${WEBUI_KEEP_RELEASES:-3}"
+echo "已更新 $OUT"
