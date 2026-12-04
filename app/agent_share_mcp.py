@@ -14,9 +14,17 @@ from fastapi.responses import JSONResponse
 
 from .agent_share import _load_share, _PUBMETA_KEY
 from .auth import get_or_create_account_api_key, require_cookie_user
+from .publication_runtime import (
+    find_agent_model,
+    materialize_publication_model,
+    runtime_model_view,
+    same_published_model,
+)
 
 PROTOCOL_VERSION = "2025-03-26"
 _RUN_KEY = "agentforge:share:mcp-run:{user}:{published_id}:{run_id}"
+_IDEMPOTENCY_KEY = "agentforge:share:idempotency:{user}:{published_id}:{key}"
+_IDEMPOTENCY_TTL_SECS = 24 * 3600
 _SENSITIVE_KEY = re.compile(
     r"token|password|secret|key|credential|auth|cookie", re.IGNORECASE,
 )
@@ -32,6 +40,10 @@ _STATUS_PRIORITY = {
 }
 
 agent_share_mcp_router = APIRouter(tags=["agent-share-mcp"])
+
+
+class IdempotencyConflictError(ValueError):
+    pass
 
 _TOOLS = [
     {
@@ -242,23 +254,57 @@ def _public_messages(messages: list[Any], session_id: str) -> tuple[list[dict], 
     return events, final
 
 
-async def _recent_model(storage: Any, user: str) -> dict | None:
-    client = storage._client  # noqa: SLF001
-    pattern = f"agentscope:user:{user}:session:*"
-    records = []
-    async for key in client.scan_iter(match=pattern):
-        if key.endswith(":messages"):
-            continue
-        raw = await client.get(key)
-        try:
-            rec = json.loads(raw) if raw else {}
-        except (TypeError, ValueError):
-            continue
-        config = rec.get("config") or {}
-        if config.get("chat_model_config"):
-            records.append(rec)
-    records.sort(key=lambda r: r.get("updated_at") or r.get("created_at") or "", reverse=True)
-    return (records[0].get("config") or {}).get("chat_model_config") if records else None
+async def _publication_model(
+    storage: Any, caller: str, published_id: str, meta: dict, share: dict,
+) -> tuple[dict, dict]:
+    runtime = meta.get("runtime_model")
+    if not isinstance(runtime, dict) or not runtime.get("model"):
+        owner = share.get("owner") or caller
+        source_id = str(meta.get("source_agent_id") or "")
+        config = await find_agent_model(
+            storage, owner, {published_id, source_id},
+        )
+        if config is None:
+            raise ValueError(
+                "该历史发布物尚未固定模型，请发布者在平台内打开对应版本会话后重试，或重新发布",
+            )
+        runtime = runtime_model_view(config)
+        meta["runtime_model"] = runtime
+        await storage._client.set(  # noqa: SLF001
+            _PUBMETA_KEY.format(published_id=published_id),
+            json.dumps(meta, ensure_ascii=False),
+        )
+    model = await materialize_publication_model(storage, caller, runtime)
+    return runtime, model
+
+
+def _validate_idempotency_key(value: Any) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", value):
+        raise ValueError("idempotency_key 需为 1-128 位字母、数字、点、下划线、冒号或连字符")
+    return value
+
+
+async def _load_idempotent_run(
+    storage: Any, caller: str, published_id: str, key: str,
+    task: str, session_id: Any,
+) -> dict | None:
+    mapping_key = _IDEMPOTENCY_KEY.format(
+        user=caller, published_id=published_id, key=key,
+    )
+    run_id = await storage._client.get(mapping_key)  # noqa: SLF001
+    if not run_id:
+        return None
+    raw = await storage._client.get(  # noqa: SLF001
+        _RUN_KEY.format(user=caller, published_id=published_id, run_id=run_id),
+    )
+    if not raw:
+        return None
+    run = json.loads(raw)
+    if run.get("task") != task or run.get("requested_session_id") != (session_id or None):
+        raise IdempotencyConflictError("相同幂等键对应了不同的任务或会话")
+    return {**run, "idempotent_replay": True}
 
 
 async def _run_task(
@@ -267,23 +313,35 @@ async def _run_task(
     published_id: str,
     args: dict,
     *,
-    before_start: Callable[[str], Awaitable[None]] | None = None,
+    before_start: Callable[[str], Awaitable[str | None]] | None = None,
 ) -> dict:
     task = args.get("task")
     if not isinstance(task, str) or not task.strip():
         raise ValueError("task 必须是非空字符串")
+    task = task.strip()
     session_id = args.get("session_id")
+    idempotency_key = _validate_idempotency_key(args.get("idempotency_key"))
+    if idempotency_key:
+        existing = await _load_idempotent_run(
+            storage, caller, published_id, idempotency_key, task, session_id,
+        )
+        if existing is not None:
+            return existing
+    publication = await _publication(storage, caller, published_id)
+    if publication is None:
+        raise ValueError("发布物不存在或无权访问")
+    meta, share = publication
+    runtime, model = await _publication_model(
+        storage, caller, published_id, meta, share,
+    )
     reused_session = bool(session_id)
     if session_id:
         session = await storage.get_session(caller, published_id, session_id)
         if session is None:
             raise ValueError("session_id 不属于当前账号与发布物")
-        if session.config.chat_model_config is None:
-            raise ValueError("该会话未配置模型")
+        if not same_published_model(session.config, runtime):
+            raise ValueError("该会话的模型或参数与发布版本不一致，请省略 session_id 创建新会话")
     else:
-        model = await _recent_model(storage, caller)
-        if model is None:
-            raise ValueError("当前账号没有可复用的模型配置，请先在 Agent Forge 创建并配置一个会话")
         response = await _official(
             "POST", "/sessions/", caller,
             json={"agent_id": published_id, "chat_model_config": model},
@@ -292,8 +350,7 @@ async def _run_task(
             raise ValueError(f"创建会话失败: HTTP {response.status_code}")
         session_id = response.json()["session_id"]
 
-    if before_start is not None:
-        await before_start(session_id)
+    event_cursor = await before_start(session_id) if before_start else None
 
     run_id = uuid.uuid4().hex
     created_at = datetime.now(timezone.utc).isoformat()
@@ -303,14 +360,39 @@ async def _run_task(
     }
     run = {
         "run_id": run_id, "session_id": session_id, "status": "started",
-        "task": task.strip(), "published_id": published_id,
+        "task": task, "published_id": published_id,
         "start_message_id": msg["id"], "created_at": created_at,
         "reused_session": reused_session,
+        "requested_session_id": args.get("session_id") or None,
+        "event_cursor": event_cursor,
+        "model": runtime.get("model") or "",
     }
     await storage._client.set(  # noqa: SLF001
         _RUN_KEY.format(user=caller, published_id=published_id, run_id=run_id),
         json.dumps(run, ensure_ascii=False),
     )
+    idempotency_redis_key = None
+    if idempotency_key:
+        idempotency_redis_key = _IDEMPOTENCY_KEY.format(
+            user=caller, published_id=published_id, key=idempotency_key,
+        )
+        acquired = await storage._client.set(  # noqa: SLF001
+            idempotency_redis_key, run_id,
+            ex=_IDEMPOTENCY_TTL_SECS, nx=True,
+        )
+        if not acquired:
+            await storage._client.delete(  # noqa: SLF001
+                _RUN_KEY.format(
+                    user=caller, published_id=published_id, run_id=run_id,
+                ),
+            )
+            existing = await _load_idempotent_run(
+                storage, caller, published_id, idempotency_key,
+                task, args.get("session_id"),
+            )
+            if existing is not None:
+                return existing
+            raise ValueError("幂等请求正在处理中，请稍后重试")
     response = await _official(
         "POST", "/chat/", caller,
         json={"agent_id": published_id, "session_id": session_id, "input": msg},
@@ -319,6 +401,8 @@ async def _run_task(
         await storage._client.delete(  # noqa: SLF001
             _RUN_KEY.format(user=caller, published_id=published_id, run_id=run_id),
         )
+        if idempotency_redis_key:
+            await storage._client.delete(idempotency_redis_key)  # noqa: SLF001
         raise ValueError(f"启动任务失败: HTTP {response.status_code}")
     return run
 

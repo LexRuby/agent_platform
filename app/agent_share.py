@@ -181,6 +181,8 @@ class PublicationInfo(BaseModel):
     users: list[str] = []
     published_at: str = ""
     team_mode: str = "blueprint"
+    model: str = ""
+    credential_policy: str = "caller_provider"
     mcp_url: str = ""
     mcp_transport: str = "streamable-http"
     mcp_tools: list[str] = ["run_task", "get_run"]
@@ -571,6 +573,16 @@ async def publish_version(body: PublishRequest, request: Request) -> Publication
             status_code=404, detail=f"版本 v{body.version} 不存在（先在版本中心发版）",
         )
 
+    # 模型与参数随发布版本固定；密钥不复制，调用时匹配各账号同类型凭证。
+    from .publication_runtime import capture_publication_model
+
+    try:
+        runtime_model = await capture_publication_model(
+            request.app.state.storage, user_id, body.agent_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     # 核心：从版本快照复制出对外产品（独立个体）
     dup = await duplicate_agent_core(
         body.agent_id, user_id, display_name, body.version,
@@ -588,6 +600,7 @@ async def publish_version(body: PublishRequest, request: Request) -> Publication
         "display_name": display_name,
         "published_at": _now_iso(),
         "team_mode": body.team_mode,
+        "runtime_model": runtime_model,
     }
     await client.set(
         _PUBMETA_KEY.format(published_id=published_id),
@@ -604,6 +617,7 @@ async def publish_version(body: PublishRequest, request: Request) -> Publication
         users=users if mode == "users" else [],
         published_at=pubmeta["published_at"],
         team_mode=body.team_mode,
+        model=runtime_model["model"],
         mcp_url=_mcp_url(request, published_id),
         chat_url=_chat_url(request, published_id, body.version),
     )
@@ -650,6 +664,7 @@ async def list_my_publications(request: Request) -> MyPublicationsResponse:
                 users=(share or {}).get("users") or [],
                 published_at=meta.get("published_at") or "",
                 team_mode=meta.get("team_mode") or "blueprint",
+                model=(meta.get("runtime_model") or {}).get("model") or "",
                 mcp_url=_mcp_url(request, pid),
                 chat_url=_chat_url(request, pid, meta.get("source_version") or 0),
             ),

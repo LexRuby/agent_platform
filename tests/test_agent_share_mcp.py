@@ -31,6 +31,12 @@ class MCPStorage:
     async def get_agent(self, user, agent_id):
         return self.agents.get((user, agent_id))
 
+    async def list_credentials(self, user):
+        return [SimpleNamespace(
+            id=f"cred-{user}", created_at="2026-01-01T00:00:00",
+            data={"type": "openai"},
+        )]
+
     async def get_session(self, user, agent_id, session_id):
         rec = self.sessions.get((user, session_id))
         return rec if rec and rec.agent_id == agent_id else None
@@ -63,6 +69,10 @@ def mcp_env(tmp_path, monkeypatch):
         json.dumps({
             "source_agent_id": "source", "source_version": 2,
             "team_mode": "blueprint", "display_name": "产品",
+            "runtime_model": {
+                "type": "openai", "credential_type": "openai",
+                "model": "m", "parameters": {},
+            },
         }),
     ))
     monkeypatch.setattr(auth_mod, "_pool", storage._client)
@@ -214,7 +224,10 @@ class TestPublishedAgentMCP:
     ):
         storage, client, monkeypatch = mcp_env
         _share(storage, "users", ["bob"])
-        config = SimpleNamespace(chat_model_config={"model": "m"})
+        config = SimpleNamespace(chat_model_config={
+            "type": "openai", "credential_id": "cred-bob",
+            "model": "m", "parameters": {},
+        })
         storage.sessions[("bob", "run1")] = SimpleNamespace(
             id="run1", agent_id="pub1", config=config,
         )
@@ -435,3 +448,46 @@ class TestPublishedAgentMCP:
         _share(storage)
         asyncio.run(storage._client.delete("agentforge:share:pubmeta:pub1"))
         assert _rpc(client, "bob", "tools/list").status_code == 404
+
+
+class TestIdempotency:
+    def test_same_key_starts_chat_once_and_conflicting_task_fails(self, mcp_env):
+        storage, client, monkeypatch = mcp_env
+        _share(storage)
+        calls = []
+
+        async def official(method, path, user, **kwargs):
+            calls.append((method, path))
+            if path == "/sessions/":
+                config = SimpleNamespace(
+                    chat_model_config=kwargs["json"]["chat_model_config"],
+                )
+                storage.sessions[(user, "session-idem")] = SimpleNamespace(
+                    id="session-idem", agent_id="pub1", config=config,
+                )
+                return SimpleNamespace(
+                    status_code=201, json=lambda: {"session_id": "session-idem"},
+                )
+            return SimpleNamespace(status_code=200, json=lambda: {"status": "started"})
+
+        monkeypatch.setattr("app.agent_share_mcp._official", official)
+        arguments = {"task": "只执行一次", "idempotency_key": "request-001"}
+        first = _rpc(client, "bob", "tools/call", {
+            "name": "run_task", "arguments": arguments,
+        })
+        second = _rpc(client, "bob", "tools/call", {
+            "name": "run_task", "arguments": arguments,
+        })
+        first_run = json.loads(first.json()["result"]["content"][0]["text"])
+        second_run = json.loads(second.json()["result"]["content"][0]["text"])
+        assert first_run["run_id"] == second_run["run_id"]
+        assert second_run["idempotent_replay"] is True
+        assert calls.count(("POST", "/chat/")) == 1
+
+        conflict = _rpc(client, "bob", "tools/call", {
+            "name": "run_task", "arguments": {
+                "task": "另一个任务", "idempotency_key": "request-001",
+            },
+        })
+        assert conflict.json()["result"]["isError"] is True
+        assert "不同" in conflict.json()["result"]["content"][0]["text"]

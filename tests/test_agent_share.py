@@ -515,6 +515,16 @@ class TestVersionedPublish:
             }
 
         monkeypatch.setattr(av_mod, "duplicate_agent_core", fake_dup)
+        asyncio.run(storage._client.set(
+            "agentscope:user:alice:session:source-session",
+            json.dumps({
+                "agent_id": "a-leader", "updated_at": "2026-09-08T00:00:00",
+                "config": {"chat_model_config": {
+                    "type": "openai", "credential_id": "",
+                    "model": "doubao-pro", "parameters": {"temperature": 0.2},
+                }},
+            }),
+        ))
         return storage, _client_of(api_app)
 
     def _publish(self, client, version=2, name="文科志愿专家",
