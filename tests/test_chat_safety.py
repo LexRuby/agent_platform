@@ -23,6 +23,7 @@ from agentscope.message._block import ToolCallState
 from agentscope.state import AgentState
 
 from app.chat_safety import (
+    _notify_failure_once,
     clear_paused,
     is_paused,
     patch_chat_safety,
@@ -271,3 +272,43 @@ class TestPauseGate:
         await clear_paused(env["storage"], U, [SID])
         await type(env["svc"]).run(env["svc"], U, SID, AGENT, None)
         assert len(env["rec"].calls) == 1, "清标志后 wake 必须放行"
+
+
+class TestParkedWakeupGate:
+    async def test_parked_session_rejects_plain_wakeup(self, env):
+        state = AgentState(session_id=SID)
+        state.context = [Msg(
+            id="reply-parked", role="assistant", name="agent",
+            content=[ToolCallBlock(
+                type="tool_call", id="call-parked", name="Bash",
+                input='{"command": "ls"}', state=ToolCallState.ASKING,
+            )],
+        )]
+        _seed_session(env["fake"], env["storage"], state)
+
+        await type(env["svc"]).run(env["svc"], U, SID, AGENT, None)
+        assert env["rec"].calls == []
+
+
+class TestFailureNotificationDeduplication:
+    async def test_same_reply_notifies_once_but_new_reply_notifies(self, env):
+        state = AgentState(session_id=SID)
+        state.reply_id = "reply-failure-1"
+        _seed_session(env["fake"], env["storage"], state)
+        calls = []
+
+        async def original(_service, *args):
+            calls.append(args)
+
+        for _ in range(2):
+            await _notify_failure_once(
+                env["svc"], U, SID, AGENT, None, "成员", "error", "失败", original,
+            )
+        assert len(calls) == 1
+
+        state.reply_id = "reply-failure-2"
+        _seed_session(env["fake"], env["storage"], state)
+        await _notify_failure_once(
+            env["svc"], U, SID, AGENT, None, "成员", "error", "失败", original,
+        )
+        assert len(calls) == 2

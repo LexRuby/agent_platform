@@ -267,8 +267,8 @@ app.include_router(workspace_project_router)
 # 工作流节点级分支：fork 新会话保留旧结果、团队调度权移交（2026-09-08）
 app.include_router(team_fork_router)
 
-# 会话运行安全补丁（2026-09-07 团队实测三缺陷）：迟到确认炸 reply、
-# 同 id 消息重复追加、团队暂停被自动唤醒穿透
+# 会话运行安全补丁：迟到确认、重复消息、暂停穿透、停靠状态误唤醒与
+# 成员失败通知重复推送
 from app.chat_safety import patch_chat_safety  # noqa: E402
 
 patch_chat_safety()

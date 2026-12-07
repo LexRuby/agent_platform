@@ -44,8 +44,13 @@ leader——设计上合理（leader 必须知道成员死了），但与用户�
 唤醒（日志记录后丢弃；pending inbox 内容保留，resume 后投递）。
 ``/team-flow/resume`` 清全部标志再 wake。用户直接发消息
 （``Msg``）视为手动恢复：清标志放行——用户说话永远不应该被拦。
+
+补充边界：普通 wake 在 ASKING/SUBMITTED 停靠状态下直接跳过，必须等待
+对应确认或外部执行结果；成员失败通知按会话、回复和结束原因原子去重，
+避免历史错误反复唤醒主理人并放大工具调用与 Token 消耗。
 """
 
+import hashlib
 import logging
 from typing import Any
 
@@ -55,6 +60,28 @@ _logger = logging.getLogger("agentforge.chat_safety")
 
 # 团队暂停标志（Redis key 模板）—— 见模块 docstring 缺陷 3
 PAUSED_KEY = "agentforge:flow:paused:{user_id}:{session_id}"
+_FAILURE_NOTIFICATION_KEY = "agentforge:flow:failure-notified:{user_id}:{session_id}:{identity}"
+_FAILURE_NOTIFICATION_TTL_SECS = 24 * 3600
+
+
+def _awaiting_tool_call_ids(context: list) -> set[str]:
+    if not context:
+        return set()
+    for msg in reversed(context):
+        if msg.role != "assistant":
+            continue
+        result_ids = {
+            block.id for block in msg.get_content_blocks("tool_result")
+        }
+        return {
+            block.id
+            for block in msg.get_content_blocks("tool_call")
+            if block.id and (
+                block.state == "asking"
+                or (block.state == "submitted" and block.id not in result_ids)
+            )
+        }
+    return set()
 
 
 async def set_paused(storage: Any, user_id: str, session_ids: list[str]) -> None:
@@ -81,10 +108,80 @@ async def is_paused(storage: Any, user_id: str, session_id: str) -> bool:
     )
 
 
+async def _notify_failure_once(
+    service: Any,
+    user_id: str,
+    session_id: str,
+    agent_id: str,
+    team_ctx: Any,
+    worker_name: str,
+    finished_reason: Any,
+    detail: str,
+    original: Any,
+) -> None:
+    record = await service._storage.get_session(  # noqa: SLF001
+        user_id, agent_id, session_id,
+    )
+    reply_id = str(getattr(getattr(record, "state", None), "reply_id", "") or "")
+    reason = str(getattr(finished_reason, "value", finished_reason))
+    identity_source = (
+        f"{reply_id}:{reason}" if reply_id else f"{worker_name}:{reason}:{detail}"
+    )
+    identity = hashlib.sha256(identity_source.encode()).hexdigest()[:24]
+    key = _FAILURE_NOTIFICATION_KEY.format(
+        user_id=user_id, session_id=session_id, identity=identity,
+    )
+    claimed = await service._storage._client.set(  # noqa: SLF001
+        key, "1", nx=True, ex=_FAILURE_NOTIFICATION_TTL_SECS,
+    )
+    if not claimed:
+        _logger.info(
+            "忽略重复的成员失败通知: session=%s reply=%s reason=%s",
+            session_id, reply_id or "unknown", reason,
+        )
+        return
+    await original(
+        service, user_id, session_id, agent_id, team_ctx, worker_name,
+        finished_reason, detail,
+    )
+
+
 def patch_chat_safety() -> None:
     """挂载补丁集（幂等，重复调用无副作用）。"""
     _patch_run_safety()
     _patch_upsert_message()
+    _patch_failure_notifications()
+
+
+_FAILURE_NOTIFICATION_PATCHED = False
+
+
+def _patch_failure_notifications() -> None:
+    global _FAILURE_NOTIFICATION_PATCHED
+    if _FAILURE_NOTIFICATION_PATCHED:
+        return
+
+    from agentscope.app._service._chat import ChatService
+
+    original = ChatService._notify_leader_of_failure
+
+    async def notify_once(
+        self: ChatService,
+        user_id: str,
+        session_id: str,
+        agent_id: str,
+        team_ctx: Any,
+        worker_name: str,
+        finished_reason: Any,
+        detail: str,
+    ) -> None:
+        await _notify_failure_once(
+            self, user_id, session_id, agent_id, team_ctx, worker_name,
+            finished_reason, detail, original,
+        )
+
+    ChatService._notify_leader_of_failure = notify_once  # type: ignore[method-assign]
+    _FAILURE_NOTIFICATION_PATCHED = True
 
 
 # ---------------------------------------------------------------------------
@@ -127,6 +224,19 @@ def _patch_run_safety() -> None:
                 session_id,
             )
             return
+        if input_msg is None:
+            record = await self._storage.get_session(  # noqa: SLF001
+                user_id, agent_id, session_id,
+            )
+            awaiting = _awaiting_tool_call_ids(
+                list(getattr(getattr(record, "state", None), "context", []) or []),
+            )
+            if awaiting:
+                _logger.info(
+                    "会话 %s 仍等待工具确认/外部结果，拦截普通 wake: %s",
+                    session_id, sorted(awaiting),
+                )
+                return
         from agentscope.message import Msg as _Msg
 
         if isinstance(input_msg, _Msg) or (
@@ -144,26 +254,7 @@ def _patch_run_safety() -> None:
                     self, user_id, session_id, agent_id, input_msg,
                 )
                 return
-            # 尾部 assistant 消息中仍在等待的 tool call id
-            # （官方 get_awaiting_tool_calls 按 agent name 过滤，
-            #  run 入口拿不到可靠 name，这里直接扫尾部消息——
-            #  会话内 context 尾部的 assistant 消息即本 agent 回复）
-            awaiting: set[str] = set()
-            ctx = record.state.context
-            if ctx and ctx[-1].role == "assistant":
-                result_ids = {
-                    b.id
-                    for b in ctx[-1].get_content_blocks("tool_result")
-                }
-                for tc in ctx[-1].get_content_blocks("tool_call"):
-                    if (
-                        tc.state == "asking"
-                        or (
-                            tc.state == "submitted"
-                            and tc.id not in result_ids
-                        )
-                    ) and tc.id:
-                        awaiting.add(tc.id)
+            awaiting = _awaiting_tool_call_ids(record.state.context)
             event_ids = {
                 _.tool_call.id for _ in input_msg.confirm_results
             }
