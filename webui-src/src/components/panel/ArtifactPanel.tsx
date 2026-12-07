@@ -1,5 +1,5 @@
 import { Download, File, Folder, RefreshCw } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { DirectoryEntry } from '@/api';
 import { workspaceApi } from '@/api/workspace';
@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 interface ArtifactPanelProps {
 	agentId: string | null;
 	sessionId: string | null;
+	activity: number;
 }
 
 interface ArtifactFile extends DirectoryEntry {
@@ -17,17 +18,30 @@ interface ArtifactFile extends DirectoryEntry {
 
 const MAX_DEPTH = 3;
 const MAX_FILES = 100;
+const EXCLUDED_DIRECTORY_NAMES = new Set([
+	'.git',
+	'.venv',
+	'__pycache__',
+	'build',
+	'dist',
+	'node_modules',
+	'skills',
+	'venv',
+]);
 
 /** Lists files in the current conversation/project workspace without exposing its host path. */
-export function ArtifactPanel({ agentId, sessionId }: ArtifactPanelProps) {
+export function ArtifactPanel({ agentId, sessionId, activity }: ArtifactPanelProps) {
 	const [files, setFiles] = useState<ArtifactFile[]>([]);
 	const [loading, setLoading] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [downloading, setDownloading] = useState<string | null>(null);
+	const requestRef = useRef(0);
 
 	const load = useCallback(async () => {
+		const requestId = ++requestRef.current;
 		if (!agentId || !sessionId) {
 			setFiles([]);
+			setLoading(false);
 			return;
 		}
 		setLoading(true);
@@ -35,29 +49,41 @@ export function ArtifactPanel({ agentId, sessionId }: ArtifactPanelProps) {
 		try {
 			const result: ArtifactFile[] = [];
 			const visit = async (path: string, depth: number): Promise<void> => {
-				if (result.length >= MAX_FILES) return;
+				if (result.length >= MAX_FILES || requestId !== requestRef.current) return;
 				const listing = await workspaceApi.directories(agentId, sessionId, path);
+				if (requestId !== requestRef.current) return;
 				for (const entry of listing.entries) {
+					if (entry.is_dir) continue;
 					const entryPath = path ? `${path}/${entry.name}` : entry.name;
-					if (entry.is_dir) {
-						if (depth < MAX_DEPTH) await visit(entryPath, depth + 1);
-					} else {
-						result.push({ ...entry, path: entryPath });
-						if (result.length >= MAX_FILES) return;
-					}
+					result.push({ ...entry, path: entryPath });
+					if (result.length >= MAX_FILES) return;
+				}
+				if (depth >= MAX_DEPTH) return;
+				const directories = listing.entries
+					.filter((entry) => entry.is_dir && !EXCLUDED_DIRECTORY_NAMES.has(entry.name))
+					.sort((a, b) => Number(b.name === 'outputs') - Number(a.name === 'outputs'));
+				for (const entry of directories) {
+					const entryPath = path ? `${path}/${entry.name}` : entry.name;
+					await visit(entryPath, depth + 1);
+					if (result.length >= MAX_FILES || requestId !== requestRef.current) return;
 				}
 			};
 			await visit('', 0);
-			setFiles(result);
+			if (requestId === requestRef.current) setFiles(result);
 		} catch {
-			setFiles([]);
-			setError('当前工作区暂时无法读取');
+			if (requestId === requestRef.current) {
+				setFiles([]);
+				setError('当前工作区暂时无法读取');
+			}
 		} finally {
-			setLoading(false);
+			if (requestId === requestRef.current) setLoading(false);
 		}
 	}, [agentId, sessionId]);
 
-	useEffect(() => { void load(); }, [load]);
+	useEffect(() => {
+		const timer = window.setTimeout(() => void load(), activity > 0 ? 600 : 0);
+		return () => window.clearTimeout(timer);
+	}, [activity, load]);
 
 	const download = async (path: string) => {
 		if (!agentId || !sessionId) return;

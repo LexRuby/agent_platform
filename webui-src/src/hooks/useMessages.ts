@@ -6,11 +6,12 @@ import type {
 	DataBlockDeltaEvent,
 	DataBlockEndEvent,
 	ReplyStartEvent,
+	ToolResultEndEvent,
 	UserConfirmResultEvent,
 } from '@agentscope-ai/agentscope/event';
 import { appendEvent, AssistantMsg, UserMsg } from '@agentscope-ai/agentscope/message';
 import type { Msg, ContentBlock } from '@agentscope-ai/agentscope/message';
-import type { ToolCallBlock } from '@agentscope-ai/agentscope/message';
+import type { ToolCallBlock, ToolResultBlock } from '@agentscope-ai/agentscope/message';
 import { useState, useCallback, useRef, useEffect } from 'react';
 
 import { sessionApi, takeFreshlyCreated } from '@/api';
@@ -128,6 +129,8 @@ export function useMessages(
 		 * ``tasks_context`` and ``permission_context``.
 		 */
 		onStateUpdated?: (value: Record<string, unknown>) => void;
+		/** Called after file-capable tools finish and when a reply ends. */
+		onArtifactActivity?: () => void;
 	},
 ) {
 	const [msgs, setMsgs] = useState<Msg[]>([]);
@@ -235,6 +238,23 @@ export function useMessages(
 				currentReplyRef.current = null;
 			} else if (currentReplyRef.current) {
 				appendEvent(currentReplyRef.current, event);
+			}
+
+			if (event.type === EventType.REPLY_END) {
+				optionsRef.current?.onArtifactActivity?.();
+			} else if (event.type === EventType.TOOL_RESULT_END) {
+				const e = event as ToolResultEndEvent;
+				const result = currentReplyRef.current?.content.find(
+					(block): block is ToolResultBlock =>
+						block.type === 'tool_result' && block.id === e.tool_call_id,
+				);
+				if (
+					e.state === 'success' &&
+					result &&
+					['Write', 'Edit', 'MultiEdit', 'Bash'].includes(result.name)
+				) {
+					optionsRef.current?.onArtifactActivity?.();
+				}
 			}
 
 			// Route streaming audio DataBlocks to the audio manager. They still

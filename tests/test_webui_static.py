@@ -86,6 +86,21 @@ class TestMessageArtifacts:
         assert "key: 'artifacts'" in tabs and "tab === 'artifacts'" in tabs
         assert "<ArtifactPanel agentId={agentId} sessionId={sessionId}" in viewport
 
+    def test_workspace_artifact_tab_refreshes_and_skips_dependencies(self):
+        panel = _src("components/panel/ArtifactPanel.tsx")
+        messages = _src("hooks/useMessages.ts")
+        viewport = _src("pages/chat/ChatViewport.tsx")
+        assert "onArtifactActivity" in messages
+        assert "EventType.TOOL_RESULT_END" in messages
+        assert "['Write', 'Edit', 'MultiEdit', 'Bash']" in messages
+        assert "activity={artifactRevision}" in viewport
+        assert "activity > 0 ? 600 : 0" in panel
+        assert "EXCLUDED_DIRECTORY_NAMES" in panel
+        for name in ("node_modules", "skills", ".git", "__pycache__"):
+            assert f"'{name}'" in panel
+        assert "b.name === 'outputs'" in panel
+        assert "requestId !== requestRef.current" in panel
+
 
 class TestSrcInvocationPanel:
     """已发布源智能体必须能找到独立发布物的调用配置。"""

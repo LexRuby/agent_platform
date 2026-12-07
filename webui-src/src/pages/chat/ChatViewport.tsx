@@ -274,6 +274,10 @@ export function ChatViewport({
 		await refetchSessions();
 		onTeamUpdated?.();
 	}, [refetchSessions, onTeamUpdated]);
+	const [artifactRevision, setArtifactRevision] = useState(0);
+	const handleArtifactActivity = useCallback(() => {
+		setArtifactRevision((current) => current + 1);
+	}, []);
 
 	const {
 		msgs,
@@ -288,6 +292,7 @@ export function ChatViewport({
 		restartFlow,
 	} = useMessages(agentId, sessionId, {
 		onTeamUpdated: handleTeamUpdated,
+		onArtifactActivity: handleArtifactActivity,
 		batchPatentExtraction: isPatentExtraction,
 	});
 	const {
@@ -552,7 +557,7 @@ export function ChatViewport({
 					disabled={!sessionId}
 				/>
 			),
-			artifacts: <ArtifactPanel agentId={agentId} sessionId={sessionId} />,
+			artifacts: <ArtifactPanel agentId={agentId} sessionId={sessionId} activity={artifactRevision} />,
 			invocation: <InvocationPanel agentId={agentId} />,
 		}),
 		[
@@ -570,6 +575,7 @@ export function ChatViewport({
 			agentId,
 			handleKnowledgeConfigChange,
 			sessionId,
+			artifactRevision,
 		],
 	);
 
