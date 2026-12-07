@@ -219,7 +219,7 @@ export const TextInput = forwardRef<TextInputRef, TextInputProps>(
 		};
 
 		const handleSend = () => {
-			if (!value.trim() || disabled || hasProcessing) return;
+			if (!value.trim() || disabled || hasProcessing || phase !== 'idle') return;
 
 			const blocks: ContentBlock[] = [];
 

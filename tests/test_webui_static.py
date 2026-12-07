@@ -552,6 +552,20 @@ class TestSrcLeaderTeam:
         assert "waitForReplyIdle" in hook and "batchPatentExtraction" in hook
         assert "downloadBatch('json')" in chat and "downloadBatch('md')" in chat
 
+    def test_chat_submission_closes_double_submit_race(self):
+        """发送即锁定；409 不错误解锁，失败乐观消息必须撤销。"""
+        hook = _src("hooks/useMessages.ts")
+        text_input = _src("components/chat/TextInput.tsx")
+        client = _src("api/client.ts")
+        assert "sendPendingRef.current !== null || phaseRef.current !== 'idle'" in hook
+        assert "sendPendingRef.current = submission" in hook
+        assert "phaseRef.current = 'streaming'" in hook
+        assert "msgsRef.current.filter((msg) => msg.id !== userMsg.id)" in hook
+        assert "e instanceof ApiError && e.status === 409" in hook
+        assert "hasProcessing || phase !== 'idle'" in text_input
+        assert "res.status === 409 && url.pathname === '/chat/'" in client
+        assert "当前会话正在处理上一条消息" in client
+
     def test_team_panels_present(self):
         """团队互动流程图与团队面板组件必须存在。"""
         assert _src_exists("components/panel/TeamFlowPanel.tsx"), "丢失团队互动流程图组件"

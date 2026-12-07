@@ -16,6 +16,7 @@ import { useState, useCallback, useRef, useEffect } from 'react';
 
 import { sessionApi, takeFreshlyCreated } from '@/api';
 import { chatApi } from '@/api';
+import { ApiError } from '@/api/client';
 import { useAudioManager } from '@/context/AudioContext';
 import { splitPatentExtractionContent } from '@/utils/patentBatch';
 import { uuid } from '@/utils/uuid';
@@ -95,9 +96,10 @@ const INTERRUPT_TIMEOUT_MS = 10_000;
  * via ``POST /chat/`` (fire-and-forget); the resulting events arrive
  * through the already-open SSE connection.
  *
- * ``phase`` is driven by event content, not HTTP lifecycle: it moves
- * to ``streaming`` on ``ReplyStartEvent`` and back to ``idle`` on
- * ``ReplyEndEvent``. Calling ``interrupt()`` moves it to
+ * ``phase`` moves to ``streaming`` as soon as a user submission starts,
+ * then follows ``ReplyStartEvent`` / ``ReplyEndEvent``. The synchronous
+ * submission guard closes the HTTP/SSE gap where a double click could
+ * otherwise start two runs. Calling ``interrupt()`` moves it to
  * ``interrupting`` until the terminating ``ReplyEndEvent`` arrives (or
  * a 10s safety timeout fires).
  *
@@ -145,6 +147,8 @@ export function useMessages(
 	const [reloadToken, setReloadToken] = useState(0);
 	const [phase, setPhase] = useState<ReplyPhase>('idle');
 	const phaseRef = useRef<ReplyPhase>('idle');
+	const sendPendingRef = useRef<symbol | null>(null);
+	const conversationKeyRef = useRef<string | null>(null);
 	const [error, setError] = useState<Error | null>(null);
 	// Pending subagent HITL cards projected onto this (leader) session.
 	const [subagentHitl, setSubagentHitl] = useState<SubagentHitlEntry[]>([]);
@@ -173,6 +177,10 @@ export function useMessages(
 	useEffect(() => {
 		phaseRef.current = phase;
 	}, [phase]);
+	useEffect(() => {
+		conversationKeyRef.current =
+			agentId !== null && sessionId !== null ? `${agentId}:${sessionId}` : null;
+	}, [agentId, sessionId]);
 	const scheduleUpdate = useCallback(() => {
 		if (rafRef.current !== null) return;
 		rafRef.current = requestAnimationFrame(() => {
@@ -228,12 +236,14 @@ export function useMessages(
 					currentReplyRef.current = msg;
 				}
 				clearInterruptTimer();
+				phaseRef.current = 'streaming';
 				setPhase('streaming');
 			} else if (event.type === EventType.REPLY_END) {
 				if (currentReplyRef.current) {
 					appendEvent(currentReplyRef.current, event);
 				}
 				clearInterruptTimer();
+				phaseRef.current = 'idle';
 				setPhase('idle');
 				currentReplyRef.current = null;
 			} else if (currentReplyRef.current) {
@@ -293,6 +303,8 @@ export function useMessages(
 		setMsgs([]);
 		setError(null);
 		clearInterruptTimer();
+		sendPendingRef.current = null;
+		phaseRef.current = 'idle';
 		setPhase('idle');
 		setSubagentHitl([]);
 		audioManager?.disposeAll();
@@ -322,6 +334,7 @@ export function useMessages(
 					// way to abort.
 					const tail = messages[messages.length - 1];
 					if (is_running || hasPendingToolCall(tail)) {
+						phaseRef.current = 'streaming';
 						setPhase('streaming');
 						if (hasPendingToolCall(tail)) {
 							// Prime the ref so continuation events (which
@@ -415,15 +428,23 @@ export function useMessages(
 	}, [agentId, sessionId]);
 
 	/**
-	 * Send a user message. Appends the message to the local list
-	 * optimistically, then fires a ``POST /chat/`` trigger. Events
-	 * arrive via the already-open SSE connection.
+	 * Send a user message. Locks the session before appending the message
+	 * optimistically, then fires a ``POST /chat/`` trigger. A rejected
+	 * trigger removes that local message; accepted events arrive via the
+	 * already-open SSE connection.
 	 *
 	 * @param content - The message content blocks.
 	 */
 	const send = useCallback(
 		async (content: ContentBlock[]) => {
 			if (!agentId || !sessionId) return false;
+			if (sendPendingRef.current !== null || phaseRef.current !== 'idle') return false;
+
+			const submission = Symbol(sessionId);
+			const conversationKey = `${agentId}:${sessionId}`;
+			sendPendingRef.current = submission;
+			phaseRef.current = 'streaming';
+			setPhase('streaming');
 
 			const userMsg = UserMsg({ name: 'user', content });
 			msgsRef.current = [...msgsRef.current, userMsg];
@@ -436,8 +457,20 @@ export function useMessages(
 					input: userMsg,
 				});
 			} catch (e) {
-				setError(e as Error);
+				if (conversationKeyRef.current === conversationKey) {
+					msgsRef.current = msgsRef.current.filter((msg) => msg.id !== userMsg.id);
+					scheduleUpdate();
+					// A conflict means another tab or client owns a live run. Keep
+					// the stop control visible instead of flashing an enabled input.
+					if (!(e instanceof ApiError && e.status === 409)) {
+						phaseRef.current = 'idle';
+						setPhase('idle');
+					}
+					setError(e as Error);
+				}
 				return false;
+			} finally {
+				if (sendPendingRef.current === submission) sendPendingRef.current = null;
 			}
 			return true;
 		},

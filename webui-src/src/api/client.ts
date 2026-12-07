@@ -111,7 +111,11 @@ async function streamRequest(path: string, options: RequestOptions = {}): Promis
 	}
 
 	if (!res.ok) {
-		const detail = await extractErrorDetail(res);
+		const backendDetail = await extractErrorDetail(res);
+		const detail =
+			res.status === 409 && url.pathname === '/chat/'
+				? '当前会话正在处理上一条消息，请等待完成或停止后再发送。'
+				: backendDetail;
 		const error = new ApiError(res.status, detail);
 		// 会话过期/未登录：跳转服务端登录页（用户名密码登录）。
 		// 同源部署下不存在前端侧的"连接服务器"流程，401 一律回登录页。
