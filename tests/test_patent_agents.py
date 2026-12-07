@@ -175,6 +175,25 @@ async def test_registry_tool_reuses_existing_backend_router(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_identical_search_uses_session_cache(monkeypatch):
+    calls = []
+
+    async def fake_call_backend(spec, arguments):
+        calls.append(arguments)
+        return {"data": [{"pubid": f"CN-{len(calls)}"}]}
+
+    monkeypatch.setattr(pst, "call_backend", fake_call_backend)
+    tool = pst.PatentRegistrySearchTool(pst._tool_specs()["search_patents"], {})
+    first = await tool.call(mode="natural", query="教育游戏", size=10)
+    second = await tool.call(size=10, query="教育游戏", mode="natural")
+    await tool.call(mode="natural", query="不同查询", size=10)
+
+    assert len(calls) == 2
+    assert "cache_hit" not in json.loads(first.content[0].text)
+    assert json.loads(second.content[0].text)["cache_hit"] is True
+
+
+@pytest.mark.asyncio
 async def test_details_failure_uses_search_evidence_from_same_session(monkeypatch):
     detail_calls = 0
 

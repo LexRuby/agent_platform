@@ -1,6 +1,6 @@
 """Patent-agent installation contract."""
 
-from scripts.install_patent_agents import PATENT_AGENT_NAMES, _templates
+from scripts.install_patent_agents import PATENT_AGENT_NAMES, _max_iters, _templates
 
 
 def test_patent_agents_are_installable():
@@ -25,3 +25,18 @@ def test_patent_agents_are_installable():
         "专利AI去除智能体",
     ):
         assert "agentforge-profile: patent-drafting" in templates[name], name
+
+
+def test_iteration_limits_are_scoped_to_known_looping_agents():
+    assert _max_iters("专利上位概括智能体") == 20
+    assert _max_iters("专利公式图表智能体") == 20
+    assert _max_iters("专利具体实施方式智能体") == 50
+    assert _max_iters("专利AI去除智能体") == 50
+
+
+def test_generalization_prompt_has_bounded_single_agent_workflow():
+    content = _templates()["专利上位概括智能体"]
+    assert "TeamCreate/AgentCreate" in content
+    assert "最多调用一次 `search_patents`" in content
+    assert "回复一次" in content
+    assert "不重复读取、重复校验" in content

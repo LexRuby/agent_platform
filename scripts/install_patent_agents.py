@@ -39,8 +39,16 @@ PATENT_AGENT_NAMES = (
 # 历史遗留：背景技术 + 发明内容曾合并为一个 agent（「专利背景与发明内容
 # 智能体」）。拆分回两个独立小A 后，该合并 agent 应被删除。
 DEPRECATED_PATENT_AGENT_NAMES = ("专利背景与发明内容智能体",)
+PATENT_REACT_LIMITS = {
+    "专利上位概括智能体": 20,
+    "专利公式图表智能体": 20,
+}
 
 USERS_DIR = BASE_DIR / "data" / "users"
+
+
+def _max_iters(name: str) -> int:
+    return PATENT_REACT_LIMITS.get(name, ReActConfig().max_iters)
 
 
 def _templates() -> dict[str, str]:
@@ -70,13 +78,22 @@ async def install(users: list[str], host: str, port: int, dry_run: bool) -> int:
                             name=name,
                             system_prompt=prompt,
                             context_config=ContextConfig(),
-                            react_config=ReActConfig(),
+                            react_config=ReActConfig(max_iters=_max_iters(name)),
                         )
                         await storage.upsert_agent(user, AgentRecord(user_id=user, data=data))
-                elif record.data.system_prompt != prompt:
+                elif (
+                    record.data.system_prompt != prompt
+                    or record.data.react_config.max_iters != _max_iters(name)
+                ):
                     updated += 1
                     if not dry_run:
-                        data = record.data.model_copy(update={"system_prompt": prompt})
+                        react_config = record.data.react_config.model_copy(
+                            update={"max_iters": _max_iters(name)},
+                        )
+                        data = record.data.model_copy(update={
+                            "system_prompt": prompt,
+                            "react_config": react_config,
+                        })
                         refreshed = record.model_copy(update={"data": data, "updated_at": datetime.now()})
                         await storage.upsert_agent(user, refreshed)
                 else:

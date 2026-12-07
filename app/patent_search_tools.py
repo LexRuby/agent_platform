@@ -131,6 +131,8 @@ class PatentRegistrySearchTool(ToolBase):
         self._spec = spec
         self._evidence_cache = evidence_cache
         self._backend_unavailable = False
+        self._search_lock = asyncio.Lock()
+        self._search_cache: dict[str, dict] = {}
         self._detail_lock = asyncio.Lock()
         self._detail_cache: dict[tuple[str, str], dict] = {}
         self.name = spec["name"]
@@ -147,10 +149,24 @@ class PatentRegistrySearchTool(ToolBase):
             message="Read-only patent prior-art search.",
         )
 
+    async def _cached_search(self, kwargs: dict[str, Any]) -> dict:
+        key = json.dumps(kwargs, ensure_ascii=False, sort_keys=True, default=str)
+        async with self._search_lock:
+            cached = self._search_cache.get(key)
+            if cached is not None:
+                return {**cached, "cache_hit": True}
+            payload = await call_backend(self._spec, kwargs)
+            self._search_cache[key] = payload
+            return payload
+
     async def call(self, **kwargs: Any) -> ToolChunk:
         detail_fields: set[str] | None = None
+        payload = (
+            await self._cached_search(kwargs)
+            if self.name in ("search_patents", "search_by_principle", "search_journals")
+            else None
+        )
         if self.name == "search_patents":
-            payload = await call_backend(self._spec, kwargs)
             data = payload.get("data") if isinstance(payload, dict) else None
             if isinstance(data, list):
                 for patent in data:
@@ -212,7 +228,7 @@ class PatentRegistrySearchTool(ToolBase):
                             requested_ids,
                             combined,
                         )
-        else:
+        elif payload is None:
             payload = await call_backend(self._spec, kwargs)
         if self.name in ("search_patents", "search_by_principle"):
             payload = _trim_patent_list(payload)
