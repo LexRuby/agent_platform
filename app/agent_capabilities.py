@@ -19,6 +19,7 @@ from .patent_search_tools import (
     _tool_specs,
 )
 from .patent_quality_tools import patent_quality_tools
+from .patent_figure_tools import has_patent_figure_profile, patent_figure_tool_specs
 from .anysearch_tools import ANYSEARCH_DESCRIPTION, ANYSEARCH_TOOL_NAME
 from .paper_writing_tools import PAPER_AGENT_PROFILE_MARKER
 
@@ -128,6 +129,13 @@ async def get_agent_capabilities(
                 [(tool.name, tool.description) for tool in patent_quality_tools()],
             ),
         )
+        if has_patent_figure_profile(prompt):
+            groups.append(_group(
+                "patent-figures",
+                "附图与文档生成",
+                "平台确定性产物工具",
+                patent_figure_tool_specs(),
+            ))
         if PATENT_ANALYSIS_PROFILE_MARKER in prompt:
             groups.append(
                 _group(

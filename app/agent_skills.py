@@ -26,6 +26,7 @@ from pydantic import BaseModel
 from .anysearch_tools import ANYSEARCH_DESCRIPTION, ANYSEARCH_TOOL_NAME
 from .paper_writing_tools import PAPER_AGENT_PROFILE_MARKER
 from .patent_quality_tools import patent_quality_tools
+from .patent_figure_tools import has_patent_figure_profile, patent_figure_tool_specs
 from .patent_search_tools import (
     PATENT_AGENT_PROFILE_MARKER,
     PATENT_ANALYSIS_PROFILE_MARKER,
@@ -355,6 +356,15 @@ def _builtin_skills(prompt: str) -> list[AgentSkill]:
                     category="专利质量检查",
                 ),
             )
+        if has_patent_figure_profile(prompt):
+            for tool_name, description in patent_figure_tool_specs():
+                out.append(AgentSkill(
+                    id=tool_name,
+                    name=tool_name,
+                    description=description,
+                    source="builtin",
+                    category="附图与文档生成",
+                ))
         if PATENT_ANALYSIS_PROFILE_MARKER in prompt:
             out.append(
                 AgentSkill(

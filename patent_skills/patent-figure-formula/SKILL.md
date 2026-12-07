@@ -32,12 +32,12 @@ AI 系统按领域选必要附图（13 类清单，择要）：深度学习推�
 5. **数量**：至少 2 张（核心架构图 + 核心流程图），最多 6 张，不凑数。
 6. **附图标记**：结构图每个部件带序号引出线（钢管(2)、轴承座(3)…），与正文标号一致。
 
-### 渲染方式（按环境可用性选择）
+### 渲染方式（平台确定性工具）
 
-- **Mermaid CLI**（流程图/架构图）：`mmdc -i {图}.mmd -o {图}.png -w 1200 --backgroundColor white`
-- **Graphviz**（框图）：`dot -Tpng {图}.dot -o {图}.png -Gdpi=300`
-- **Python matplotlib/plotly**（示意图/管线图）：`plt.savefig(..., dpi=200, bbox_inches='tight')`
-- 图片格式 PNG、300 DPI、白底、宽度 ≥1200px；Mermaid 源码同时保存 `.mmd` 便于修改。
+- 优先调用 `render_patent_figures`，由平台直接生成 PNG（300 DPI、白底、宽 ≥1200px）、SVG、Mermaid `.mmd` 源文件、附图说明和 `figure_manifest.json`，不依赖临时安装 Mermaid CLI、Graphviz 或 LibreOffice。
+- 每幅图提供连续 `number`、`title`、`steps`、`embodiments`；摘要附图设置 `abstract=true`。内容需要修订时修改输入并重新渲染，保留可编辑源文件。
+- 需要 Word 时调用 `build_patent_docx`，传入说明书 Markdown 和 manifest 相对路径。
+- 以工具返回的本地校验结果为准，不使用 Read 批量回读 PNG 充当校验；工具结果只含路径和清单，避免图片 Base64 撑大上下文。
 
 ## 机械附图规范（机械/结构方案适用）
 

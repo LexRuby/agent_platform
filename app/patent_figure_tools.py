@@ -1,0 +1,135 @@
+"""Workspace-confined tools for deterministic patent figure delivery."""
+
+import json
+import logging
+from pathlib import Path
+from typing import Any
+
+from agentscope.message import TextBlock
+from agentscope.permission import PermissionBehavior, PermissionContext, PermissionDecision
+from agentscope.tool import ToolBase, ToolChunk
+
+from .patent_figures import build_patent_document, render_figure_package
+
+_logger = logging.getLogger("agentforge.patent.figures")
+_FIGURE_PROMPT_MARKERS = (
+    "你是「专利公式图表智能体」",
+    "你是「专利具体实施方式智能体」",
+    "你是「专利说明书摘要智能体」",
+)
+
+
+def has_patent_figure_profile(prompt: str) -> bool:
+    return any(marker in prompt for marker in _FIGURE_PROMPT_MARKERS)
+
+
+def patent_figure_tool_specs() -> list[tuple[str, str]]:
+    return [
+        (RenderPatentFigures.name, RenderPatentFigures.description),
+        (BuildPatentDocx.name, BuildPatentDocx.description),
+    ]
+
+
+def _result(payload: dict[str, Any]) -> ToolChunk:
+    return ToolChunk(content=[TextBlock(text=json.dumps(payload, ensure_ascii=False))])
+
+
+class _WorkspaceArtifactTool(ToolBase):
+    is_concurrency_safe = False
+    is_read_only = False
+
+    def __init__(self, workdir: Path):
+        super().__init__()
+        self._workdir = workdir.resolve()
+
+    async def check_permissions(
+        self,
+        tool_input: dict,
+        context: PermissionContext,
+    ) -> PermissionDecision:
+        return PermissionDecision(
+            behavior=PermissionBehavior.ALLOW,
+            message="Deterministic generation confined to the current workspace outputs.",
+        )
+
+
+class RenderPatentFigures(_WorkspaceArtifactTool):
+    name = "render_patent_figures"
+    description = (
+        "在当前工作区实际生成专利附图，直接落盘 PNG（300 DPI）、SVG、"
+        "Mermaid .mmd 源文件、附图说明和 figure_manifest.json。"
+        "每幅图必须给出连续 number、title、steps 和对应 embodiments；"
+        "abstract=true 指定摘要附图。只返回路径与校验结果，不把图片塞回上下文。"
+    )
+    input_schema = {
+        "type": "object",
+        "properties": {
+            "case_name": {"type": "string", "description": "案件目录名，不得包含路径分隔符。"},
+            "figures": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "number": {"type": "integer", "minimum": 1},
+                        "title": {"type": "string"},
+                        "kind": {"type": "string"},
+                        "steps": {"type": "array", "items": {"type": "string"}},
+                        "embodiments": {"type": "array", "items": {"type": "string"}},
+                        "abstract": {"type": "boolean"},
+                    },
+                    "required": ["number", "title", "steps", "embodiments"],
+                },
+            },
+        },
+        "required": ["case_name", "figures"],
+    }
+
+    async def call(self, **kwargs: Any) -> ToolChunk:
+        try:
+            return _result(render_figure_package(self._workdir, kwargs))
+        except (OSError, ValueError, TypeError) as exc:
+            return _result({"ok": False, "error": str(exc), "tool": self.name})
+
+
+class BuildPatentDocx(_WorkspaceArtifactTool):
+    name = "build_patent_docx"
+    description = (
+        "把工作区内的 Markdown 说明书和 render_patent_figures 生成的清单"
+        "组装为含实际附图的 DOCX。source_path、manifest_path 均为工作区相对路径；"
+        "output_path 可选。DOCX 同时记录 Mermaid/SVG 可编辑源文件位置。"
+    )
+    input_schema = {
+        "type": "object",
+        "properties": {
+            "source_path": {"type": "string"},
+            "manifest_path": {"type": "string"},
+            "output_path": {"type": "string"},
+        },
+        "required": ["source_path", "manifest_path"],
+    }
+
+    async def call(self, **kwargs: Any) -> ToolChunk:
+        try:
+            return _result(build_patent_document(self._workdir, kwargs))
+        except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
+            return _result({"ok": False, "error": str(exc), "tool": self.name})
+
+
+async def patent_figure_tools_for_agent(
+    storage: Any,
+    workspace_manager: Any,
+    user_id: str,
+    agent_id: str,
+    session_id: str,
+) -> list[ToolBase]:
+    try:
+        record = await storage.get_agent(user_id, agent_id)
+        prompt = getattr(getattr(record, "data", None), "system_prompt", "") or ""
+        if not has_patent_figure_profile(prompt):
+            return []
+        workspace = await workspace_manager.get_workspace(user_id, agent_id, session_id)
+        workdir = Path(workspace.workdir)
+        return [RenderPatentFigures(workdir), BuildPatentDocx(workdir)]
+    except Exception:  # noqa: BLE001 — optional tools must not block chat assembly
+        _logger.exception("专利附图工具装配失败: user=%s agent=%s", user_id, agent_id)
+        return []
