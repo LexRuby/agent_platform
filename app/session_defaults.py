@@ -80,8 +80,11 @@ async def _workspace_is_referenced(storage: Any, user_id: str, workspace_id: str
     agent_ids = {agent.id for agent in await storage.list_agents(user_id)}
     # Team-created agents are intentionally absent from list_agents(). Their
     # sessions can still share the leader's workspace, so include team members.
+    from agentscope.app.storage._utils import _ensure_team_members
+
     for team in await storage.list_teams(user_id):
-        agent_ids.update(team.member_ids)
+        members = await _ensure_team_members(storage, user_id, team)
+        agent_ids.update(member.agent_id for member in members)
     for agent_id in agent_ids:
         for session in await storage.list_sessions(user_id, agent_id):
             if session.config.workspace_id == workspace_id:

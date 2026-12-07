@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from agentscope.app.storage._model._team import TeamData, TeamMember, TeamRecord
 from agentscope.permission import PermissionMode
 
 from app.account_workspace import AccountWorkspaceManager
@@ -60,18 +61,62 @@ def test_new_sessions_accept_edits_inside_current_workspace():
 @pytest.mark.asyncio
 async def test_reference_check_includes_team_created_agents():
     session = SimpleNamespace(config=SimpleNamespace(workspace_id="shared"))
+    team = TeamRecord(
+        id="team-1",
+        user_id="alice",
+        session_id="leader-session",
+        data=TeamData(
+            name="patent",
+            members=[TeamMember(
+                owner_id="alice",
+                agent_id="worker",
+                session_id="worker-session",
+                role="created",
+            )],
+        ),
+    )
 
     class Storage:
         async def list_agents(self, user_id):
             return [SimpleNamespace(id="leader")]
 
         async def list_teams(self, user_id):
-            return [SimpleNamespace(member_ids=["worker"])]
+            return [team]
 
         async def list_sessions(self, user_id, agent_id):
             return [session] if agent_id == "worker" else []
 
     assert await _workspace_is_referenced(Storage(), "alice", "shared")
+
+
+@pytest.mark.asyncio
+async def test_reference_check_supports_legacy_team_member_ids():
+    session = SimpleNamespace(
+        id="worker-session",
+        config=SimpleNamespace(workspace_id="shared"),
+    )
+    team = TeamRecord(
+        id="team-legacy",
+        user_id="alice",
+        session_id="leader-session",
+        data=TeamData(name="legacy", member_ids=["worker"]),
+    )
+
+    class Storage:
+        async def list_agents(self, user_id):
+            return []
+
+        async def list_teams(self, user_id):
+            return [team]
+
+        async def list_sessions(self, user_id, agent_id):
+            return [session] if agent_id == "worker" else []
+
+        async def upsert_team(self, user_id, record):
+            assert record is team
+
+    assert await _workspace_is_referenced(Storage(), "alice", "shared")
+    assert [member.agent_id for member in team.data.members] == ["worker"]
 
 
 @pytest.mark.asyncio
