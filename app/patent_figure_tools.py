@@ -127,7 +127,11 @@ async def patent_figure_tools_for_agent(
         prompt = getattr(getattr(record, "data", None), "system_prompt", "") or ""
         if not has_patent_figure_profile(prompt):
             return []
-        workspace = await workspace_manager.get_workspace(user_id, agent_id, session_id)
+        session = await storage.get_session(user_id, agent_id, session_id)
+        workspace_id = getattr(getattr(session, "config", None), "workspace_id", None)
+        workspace = await workspace_manager.get_workspace(
+            user_id, agent_id, session_id, workspace_id,
+        )
         workdir = Path(workspace.workdir)
         return [RenderPatentFigures(workdir), BuildPatentDocx(workdir)]
     except Exception:  # noqa: BLE001 — optional tools must not block chat assembly

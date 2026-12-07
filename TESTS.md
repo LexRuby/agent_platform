@@ -913,6 +913,14 @@ Key 鉴权、版本守卫、Key 列表、消耗汇总、发布模型迁移均通
 - 仅上位概括和公式图表设置 `max_iters=20`，具体实施方式与 AI 去除保持默认 50。
 - 全量：`987 passed, 3 skipped`；`wangnan` 两个目标智能体的提示词与迭代配置已同步。
 
+### 58. 真实模型出图 case 与工作区绑定（2026-12-07）
+
+- 首次真实 case 发现 Write 与出图工具落入不同会话工作区，导致 DOCX 找不到源文件；工具装配现读取会话已绑定的 `workspace_id`，并有定向回归。
+- 修复后 `wangnan` 临时公式图表会话在 40.1 秒完成，两个产物工具各调用一次，无 400、权限等待或迭代触顶。
+- 实际交付 2 幅 PNG/SVG/Mermaid、附图清单、说明书 Markdown 和含图 DOCX；DOCX 内嵌图片数为 2，摘要附图为图1。
+- 真实 case 输入 Token 75,849、输出 Token 1,422、缓存输入 40,360；临时会话和登录态已清理，产物保留在独立验收目录。
+- 全量：`987 passed, 3 skipped`，生产环境出图专项 `8 passed`。
+
 ## 维护规则
 
 1. **改哪个模块，跑哪个模块的测试 + 全量**：改 `app/auth.py` → `pytest tests/test_auth_unit.py tests/test_auth_api.py` 后再 `pytest` 全量

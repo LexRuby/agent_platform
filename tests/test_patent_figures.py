@@ -118,14 +118,23 @@ async def test_figure_tools_are_scoped_and_bound_to_current_workspace(tmp_path):
         async def get_agent(self, user_id, agent_id):
             return SimpleNamespace(data=SimpleNamespace(system_prompt=self.prompt))
 
+        async def get_session(self, user_id, agent_id, session_id):
+            return SimpleNamespace(config=SimpleNamespace(workspace_id="bound-workspace"))
+
     class Workspaces:
-        async def get_workspace(self, user_id, agent_id, session_id):
+        def __init__(self):
+            self.workspace_id = None
+
+        async def get_workspace(self, user_id, agent_id, session_id, workspace_id=None):
+            self.workspace_id = workspace_id
             return SimpleNamespace(workdir=str(tmp_path))
 
+    workspaces = Workspaces()
     tools = await patent_figure_tools_for_agent(
-        Storage("你是「专利公式图表智能体」"), Workspaces(), "u", "a", "s",
+        Storage("你是「专利公式图表智能体」"), workspaces, "u", "a", "s",
     )
     assert [tool.name for tool in tools] == ["render_patent_figures", "build_patent_docx"]
+    assert workspaces.workspace_id == "bound-workspace"
     assert await patent_figure_tools_for_agent(
         Storage("普通助手"), Workspaces(), "u", "a", "s",
     ) == []
