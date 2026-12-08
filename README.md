@@ -52,6 +52,22 @@ bash scripts/build_webui.sh   # 源码在 webui-src/，产物输出到 webui/
 > `docker run --rm -v "$PWD/webui-src:/app" -w /app node:20-alpine npm run build`
 > 然后把 `webui-src/dist/*` 拷入 `webui/`。
 
+### 浏览器 smoke 与工作区审计
+
+```bash
+# 主服务已启动时运行；真实 Chromium + 真实 API，/chat/ 拦截以避免模型费用
+cd webui-src
+npm install
+npx playwright install chromium
+npm run test:e2e
+# 可选：E2E_USER / E2E_CLAIMS_AGENT / E2E_MODEL / E2E_BASE_URL
+# 测试账号需已有目标智能体和 ARK 凭据；临时会话与登录态自动清理
+
+# 只读审计：不读取产物内容、不删除文件；未知目录不会列为清理候选
+cd ..
+python scripts/audit_workspaces.py --output feedback/validation/workspace_audit.json
+```
+
 ## 部署（systemd）
 
 - `agentforge-svc.service`：主服务（agent_service_app.py，:30000）
