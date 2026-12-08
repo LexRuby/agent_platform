@@ -8,7 +8,8 @@
 		"build": "tsc -b && vite build",
 		"lint": "eslint .",
 		"lint:fix": "eslint . --fix",
-		"preview": "vite preview"
+		"preview": "vite preview",
+		"test:e2e": "playwright test"
 	},
 	"dependencies": {
 		"@agentscope-ai/agentscope": "^0.0.15",
@@ -54,6 +55,7 @@
 	},
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",
+		"@playwright/test": "^1.65.2",
 		"@tailwindcss/typography": "^0.5.19",
 		"@types/mime-types": "^3.0.1",
 		"@types/node": "^24.12.3",
