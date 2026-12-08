@@ -382,7 +382,7 @@ const ChatPageInner = () => {
 																{/* Wider right gutter than the stock
 															    pr-8: the badge holds a mono timestamp. */}
 																<SidebarMenuButton
-																	className="text-muted-foreground hover:text-foreground group-has-data-[sidebar=menu-action]/menu-item:pr-16"
+																	className="h-auto! min-h-8 items-start text-muted-foreground hover:text-foreground group-has-data-[sidebar=menu-action]/menu-item:pr-16"
 																	isActive={
 																		urlSessionId === session.id
 																	}
@@ -396,7 +396,7 @@ const ChatPageInner = () => {
 																	{showSourceIcons && (
 																		<SourceIcon />
 																	)}
-																	<span className="truncate">
+																	<span className="min-w-0 flex-1 overflow-visible! text-clip! whitespace-normal! break-words leading-4">
 																		{session.config.name ||
 																			session.id}
 																	</span>
@@ -472,7 +472,7 @@ const ChatPageInner = () => {
 														return (
 															<SidebarMenuItem key={session.id}>
 																<SidebarMenuButton
-																	className="text-muted-foreground hover:text-foreground group-has-data-[sidebar=menu-action]/menu-item:pr-16"
+																	className="h-auto! min-h-8 items-start text-muted-foreground hover:text-foreground group-has-data-[sidebar=menu-action]/menu-item:pr-16"
 																	isActive={
 																		urlSessionId === session.id
 																	}
@@ -486,7 +486,7 @@ const ChatPageInner = () => {
 																	{showSourceIcons && (
 																		<SourceIcon />
 																	)}
-																	<span className="truncate">
+																	<span className="min-w-0 flex-1 overflow-visible! text-clip! whitespace-normal! break-words leading-4">
 																		{session.config.name ||
 																			session.id}
 																	</span>
