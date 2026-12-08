@@ -14,3 +14,8 @@ webui-src/node_modules/
 webui-src/dist/
 webui-src/test-results/
 webui-src/playwright-report/
+# feedback/ 中的需求文档和验证脚本保留；截图、下载文件、benchmark 等产物只屏蔽不删除
+feedback/validation/*
+!feedback/validation/*.py
+# 本地演示输出不入库；账号真实工作区已由 data/ 整体屏蔽
+demo_output/
