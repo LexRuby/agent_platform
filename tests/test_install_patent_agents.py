@@ -34,6 +34,13 @@ def test_iteration_limits_are_scoped_to_known_looping_agents():
     assert _max_iters("专利AI去除智能体") == 50
 
 
+def test_claims_prompt_avoids_task_management_for_one_case():
+    content = _templates()["专利权利要求智能体"]
+    assert "不组建团队" in content
+    assert "不调用 TaskCreate/TaskUpdate" in content
+    assert "避免重复 Glob/Read" in content
+
+
 def test_generalization_prompt_has_bounded_single_agent_workflow():
     content = _templates()["专利上位概括智能体"]
     assert "TeamCreate/AgentCreate" in content
