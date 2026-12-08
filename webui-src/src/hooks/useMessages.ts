@@ -261,7 +261,15 @@ export function useMessages(
 				if (
 					e.state === 'success' &&
 					result &&
-					['Write', 'Edit', 'MultiEdit', 'Bash'].includes(result.name)
+					[
+						'Write',
+						'Edit',
+						'MultiEdit',
+						'Bash',
+						'render_patent_figures',
+						'refine_patent_figure',
+						'build_patent_docx',
+					].includes(result.name)
 				) {
 					optionsRef.current?.onArtifactActivity?.();
 				}

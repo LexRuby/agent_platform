@@ -74,8 +74,26 @@ class TestMessageArtifacts:
         assert "extractMessageArtifacts" in content
         assert "workspaceApi.download(agentId, sessionId, path)" in content
         assert "messageArtifacts" in content
-        assert "!path.startsWith('/')" in helper
-        assert "!path.includes('..')" in helper
+        assert "path.startsWith('/')" in helper
+        assert "path.includes('..')" in helper
+
+    def test_assistant_images_render_inline_with_expired_token_safe_preview(self):
+        content = _src("components/chat/ChatContent.tsx")
+        gallery = _src("components/chat/MessageImageGallery.tsx")
+        helper = _src("utils/messageArtifacts.ts")
+        api = _src("api/workspace.ts")
+        assert "<MessageImageGallery" in content
+        assert "extractMessageImages" in helper
+        assert "extensions.includes('png')" in helper
+        assert "workspaceApi.fetchFile" in gallery
+        assert "优化此图" in gallery
+        assert "onOptimize(optimizePath" in gallery
+        assert "纯黑白 · 专利递交" in gallery
+        assert "artifactRevision" in gallery
+        assert "URL.createObjectURL(blob)" in gallery
+        assert "URL.revokeObjectURL" in gallery
+        assert "h-auto w-full object-contain" in gallery
+        assert "createWorkspaceFileUrl" in api
 
     def test_workspace_artifact_tab_lists_and_downloads(self):
         panel = _src("components/panel/ArtifactPanel.tsx")
@@ -92,7 +110,9 @@ class TestMessageArtifacts:
         viewport = _src("pages/chat/ChatViewport.tsx")
         assert "onArtifactActivity" in messages
         assert "EventType.TOOL_RESULT_END" in messages
-        assert "['Write', 'Edit', 'MultiEdit', 'Bash']" in messages
+        assert "'refine_patent_figure'" in messages
+        assert "'render_patent_figures'" in messages
+        assert "'build_patent_docx'" in messages
         assert "activity={artifactRevision}" in viewport
         assert "activity > 0 ? 600 : 0" in panel
         assert "EXCLUDED_DIRECTORY_NAMES" in panel

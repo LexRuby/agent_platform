@@ -17,6 +17,7 @@ import {
 } from '@/components/chat/ASMessageBubble.tsx';
 import { ConfirmCard } from '@/components/chat/ConfirmCard.tsx';
 import { FlipCard } from '@/components/chat/FlipCard.tsx';
+import { MessageImageGallery } from '@/components/chat/MessageImageGallery.tsx';
 import { TextInput } from '@/components/chat/TextInput.tsx';
 import { WorkingDirectoryDialog } from '@/components/dialog/WorkingDirectoryDialog';
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert.tsx';
@@ -107,6 +108,8 @@ interface ChatContentProps {
 	batchMode?: boolean;
 	/** Optional primary action shown on an empty session, requiring no typed query. */
 	quickAction?: AgentQuickTask | null;
+	/** Changes when a workspace tool writes or rebuilds an artifact. */
+	artifactRevision?: number;
 }
 
 const ChatContentComponent: React.FC<ChatContentProps> = ({
@@ -134,6 +137,7 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 	onConfigureModel,
 	batchMode = false,
 	quickAction = null,
+	artifactRevision = 0,
 }) => {
 	const { t } = useTranslation();
 	// Only a session that finished loading with nothing in it is empty.
@@ -270,26 +274,42 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 											}
 										/>
 									{message.role === 'assistant' && agentId && sessionId && (() => {
-										const artifacts = extractMessageArtifacts(
-											getContentBlocks(message, 'text').map((block) => block.text).join('\n'),
-										);
-										if (artifacts.length === 0) return null;
+										const text = getContentBlocks(message, 'text')
+											.map((block) => block.text)
+											.join('\n');
+										const artifacts = extractMessageArtifacts(text);
 										return (
-											<div className="mt-1 flex flex-wrap gap-1.5 px-2">
-												{artifacts.map((path) => (
-													<Button
-														key={path}
-														variant="outline"
-														size="xs"
-														disabled={downloadingArtifact === path}
-														onClick={() => void downloadArtifact(path)}
-														title={`下载 ${path}`}
-													>
-														<FileText className="size-3.5" />
-														<span className="max-w-64 truncate">{path}</span>
-														<Download className="size-3" />
-													</Button>
-												))}
+											<div className="mt-1 flex w-full min-w-0 flex-col gap-1.5 px-2">
+												<MessageImageGallery
+												agentId={agentId}
+												sessionId={sessionId}
+												text={text}
+												artifactRevision={artifactRevision}
+												disabled={disabled || phase !== 'idle'}
+												onOptimize={(path, title, instruction) => onSend([{
+													id: uuid(),
+													type: 'text',
+													text: `请使用 refine_patent_figure 只优化${title}，不要重绘或改动其他附图，并在完成后同步重建同一份 DOCX。图片路径：${path}。优化要求：${instruction}`,
+													created_at: new Date().toISOString(),
+													finished_at: new Date().toISOString(),
+												} as TextBlock])}
+											/>
+												<div className="flex flex-wrap gap-1.5">
+													{artifacts.map((path) => (
+														<Button
+															key={path}
+															variant="outline"
+															size="xs"
+															disabled={downloadingArtifact === path}
+															onClick={() => void downloadArtifact(path)}
+															title={`下载 ${path}`}
+														>
+															<FileText className="size-3.5" />
+															<span className="max-w-64 truncate">{path}</span>
+															<Download className="size-3" />
+														</Button>
+													))}
+												</div>
 											</div>
 										);
 									})()}

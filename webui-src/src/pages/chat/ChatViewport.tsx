@@ -1211,6 +1211,7 @@ export function ChatViewport({
 									msgs={msgs}
 									loading={messagesLoading}
 									agentId={agentId}
+									artifactRevision={artifactRevision}
 									// 主理会话：团队 hint 消息渲染为紧凑单行
 									// （完整内容在右侧团队驾驶舱，避免对话区被
 									// 团队过程刷屏）

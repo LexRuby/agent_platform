@@ -100,6 +100,26 @@ function uploadSkillXhr(
 	});
 }
 
+async function createWorkspaceFileUrl(
+	agentId: string,
+	sessionId: string,
+	path: string,
+	download = false,
+): Promise<string> {
+	const { token } = await client.post<WorkspaceDownloadToken>(
+		'/workspace/files/download-token',
+		undefined,
+		{ agent_id: agentId, session_id: sessionId, path },
+	);
+	const url = new URL('/workspace/files', getBaseUrl());
+	url.searchParams.set('agent_id', agentId);
+	url.searchParams.set('session_id', sessionId);
+	url.searchParams.set('path', path);
+	if (download) url.searchParams.set('download', 'true');
+	url.searchParams.set('token', token);
+	return url.toString();
+}
+
 export const workspaceApi = {
 	/**
 	 * List one directory level inside the session's workspace.
@@ -114,23 +134,20 @@ export const workspaceApi = {
 
 	/** Start a browser-native download without exposing the physical path. */
 	download: async (agentId: string, sessionId: string, path: string) => {
-		const { token } = await client.post<WorkspaceDownloadToken>(
-			'/workspace/files/download-token',
-			undefined,
-			{ agent_id: agentId, session_id: sessionId, path },
-		);
-		const url = new URL('/workspace/files', getBaseUrl());
-		url.searchParams.set('agent_id', agentId);
-		url.searchParams.set('session_id', sessionId);
-		url.searchParams.set('path', path);
-		url.searchParams.set('download', 'true');
-		url.searchParams.set('token', token);
+		const url = await createWorkspaceFileUrl(agentId, sessionId, path, true);
 		const anchor = document.createElement('a');
-		anchor.href = url.toString();
+		anchor.href = url;
 		anchor.download = path.split('/').pop() || 'download';
 		document.body.appendChild(anchor);
 		anchor.click();
 		anchor.remove();
+	},
+
+	fetchFile: async (agentId: string, sessionId: string, path: string): Promise<Blob> => {
+		const url = await createWorkspaceFileUrl(agentId, sessionId, path);
+		const response = await fetch(url);
+		if (!response.ok) throw new ApiError(response.status, '无法读取工作区图片');
+		return response.blob();
 	},
 
 	/**
