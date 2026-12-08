@@ -42,6 +42,23 @@ def test_claims_prompt_avoids_task_management_for_one_case():
     assert "通过 TeamSay 汇报" in content
 
 
+def test_embodiment_prompt_has_bounded_write_then_verify_workflow():
+    content = _templates()["专利具体实施方式智能体"]
+    assert "先一次性写完整正文" in content
+    assert "`search_patents` 最多一次" in content
+    assert "各最多一次" in content
+    assert "不在正文写作阶段调用附图工具" in content
+    assert "不得因此追加 Grep" in content
+    assert "不得再用 Read 确认最终文件状态" in content
+
+
+def test_ai_removal_prompt_has_single_pass_delivery_budget():
+    content = _templates()["专利AI去除智能体"]
+    assert "最多读取一次" in content
+    assert "最多写入一次" in content
+    assert "不进行多轮全篇重写" in content
+
+
 def test_generalization_prompt_has_bounded_single_agent_workflow():
     content = _templates()["专利上位概括智能体"]
     assert "TeamCreate/AgentCreate" in content
