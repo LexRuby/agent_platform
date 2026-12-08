@@ -22,6 +22,7 @@ from .patent_quality_tools import patent_quality_tools
 from .patent_figure_tools import has_patent_figure_profile, patent_figure_tool_specs
 from .anysearch_tools import ANYSEARCH_DESCRIPTION, ANYSEARCH_TOOL_NAME
 from .paper_writing_tools import PAPER_AGENT_PROFILE_MARKER
+from .tool_policy import is_single_case_claims_prompt
 
 
 agent_capabilities_router = APIRouter(tags=["agent-capabilities"])
@@ -95,9 +96,16 @@ async def get_agent_capabilities(
     if agent is None:
         raise HTTPException(404, "未找到该智能体或无权查看")
 
+    prompt = agent.data.system_prompt or ""
+    single_case_claims = is_single_case_claims_prompt(prompt)
     groups = [
         _group("workspace", "工作空间", "平台内置", _WORKSPACE_TOOLS),
-        _group("planning", "任务管理", "平台内置", _PLANNING_TOOLS),
+        _group(
+            "planning",
+            "任务管理",
+            "按需激活" if single_case_claims else "平台内置",
+            _PLANNING_TOOLS,
+        ),
         _group(
             "skills",
             "技能沉淀",
@@ -105,7 +113,6 @@ async def get_agent_capabilities(
             [("SolidifySkill", "把验证有效的方法固化为可复用技能")],
         ),
     ]
-    prompt = agent.data.system_prompt or ""
     is_patent = any(
         marker in prompt
         for marker in (PATENT_AGENT_PROFILE_MARKER, PATENT_ANALYSIS_PROFILE_MARKER)
@@ -164,6 +171,8 @@ async def get_agent_capabilities(
     notes = ["会话中临时安装的 MCP 和技能会在对应会话内追加。"]
     if is_patent:
         notes.append("专利分析配置可按需使用专利、期刊和联网检索；提取配置不装检索工具。")
+    if single_case_claims:
+        notes.append("单案件权利要求默认不发送建队和任务管理 Schema，需要时可激活，TeamSay 始终保留。")
     if is_paper:
         notes.append("论文写作配置优先使用期刊检索，并用 AnySearch 补充和交叉核验。")
     return AgentCapabilitiesResponse(
