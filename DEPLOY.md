@@ -124,6 +124,8 @@ cd ~/zhaohongyu/agentforge
 pip install -r requirements.txt -i https://repo.huaweicloud.com/repository/pypi/simple
 ```
 
+> 核心运行时锁定为 AgentScope **2.0.7.post1**，与 `tests/official_contract.py` 的契约快照一致。升级时必须同步检查 `app/` 中的运行时补丁签名、重录官方契约并跑全量测试，不要单独放宽版本号。
+
 ### 步骤 3：验证（两层递进，每层过了再下一层）
 
 ```bash

@@ -9,7 +9,24 @@
    被改错，导致下游 mock 再次失真）。
 """
 
+import inspect
+from pathlib import Path
+
+from agentscope.app._service._chat import ChatService
+
 from tests import official_contract as oc
+
+
+def test_requirements_lock_the_recorded_runtime_version():
+    requirements = (Path(__file__).parent.parent / "requirements.txt").read_text()
+    assert "agentscope==2.0.7.post1" in requirements.splitlines()
+
+
+def test_failure_notification_signature_matches_the_patch():
+    parameters = inspect.signature(ChatService._notify_leader_of_failure).parameters
+    assert list(parameters) == [
+        "self", "user_id", "team_ctx", "worker_name", "finished_reason", "detail",
+    ]
 
 
 class TestContractSnapshot:
