@@ -32,6 +32,7 @@ import { Spinner } from '@/components/ui/spinner';
 import type { ReplyPhase } from '@/hooks/useMessages';
 import { useTranslation } from '@/i18n/useI18n';
 import { cn } from '@/lib/utils';
+import type { AgentQuickTask } from '@/utils/agentTasks';
 import { extractMessageArtifacts } from '@/utils/messageArtifacts';
 import { uuid } from '@/utils/uuid';
 
@@ -104,6 +105,8 @@ interface ChatContentProps {
 	onConfigureModel?: () => void;
 	/** Shows bounded-batch export actions for the patent extraction agent. */
 	batchMode?: boolean;
+	/** Optional primary action shown on an empty session, requiring no typed query. */
+	quickAction?: AgentQuickTask | null;
 }
 
 const ChatContentComponent: React.FC<ChatContentProps> = ({
@@ -130,6 +133,7 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 	modelUnavailable = false,
 	onConfigureModel,
 	batchMode = false,
+	quickAction = null,
 }) => {
 	const { t } = useTranslation();
 	// Only a session that finished loading with nothing in it is empty.
@@ -223,9 +227,32 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 					{showSpinner ? <Spinner className="size-5 text-muted-foreground" /> : null}
 				</div>
 			) : isEmpty ? (
-				<span className="text-center text-4xl font-light tracking-[-0.035em] text-foreground mb-2">
-					{t('chat.greeting')}
-				</span>
+				<div className="flex flex-col items-center gap-4 px-4">
+					<span className="text-center text-4xl font-light tracking-[-0.035em] text-foreground mb-2">
+						{t('chat.greeting')}
+					</span>
+					{quickAction && (
+						<div className="flex max-w-lg flex-col items-center gap-2">
+							<Button
+								variant="outline"
+								disabled={disabled || phase !== 'idle'}
+								onClick={() => onSend([{
+									id: uuid(),
+									type: 'text',
+									text: quickAction.prompt,
+									created_at: new Date().toISOString(),
+									finished_at: new Date().toISOString(),
+								} as TextBlock])}
+							>
+								<Play className="size-4" />
+								{quickAction.label}
+							</Button>
+							<span className="text-center text-xs leading-5 text-muted-foreground">
+								{quickAction.description}
+							</span>
+						</div>
+					)}
+				</div>
 			) : (
 				<MessageScrollerProvider autoScroll={true} defaultScrollPosition={'end'}>
 					<MessageScroller>

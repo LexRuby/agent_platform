@@ -566,6 +566,27 @@ class TestSrcLeaderTeam:
         assert "res.status === 409 && url.pathname === '/chat/'" in client
         assert "当前会话正在处理上一条消息" in client
 
+    def test_patent_claims_has_no_input_quick_action(self):
+        """权利要求空会话可一键执行，但无材料时必须停止而不是编造。"""
+        tasks = _src("utils/agentTasks.ts")
+        content = _src("components/chat/ChatContent.tsx")
+        viewport = _src("pages/chat/ChatViewport.tsx")
+        assert "agentName === '专利权利要求智能体'" in tasks
+        assert "生成权利要求书" in tasks
+        assert "Final_result 或 result" in tasks
+        assert "不要编造" in tasks
+        assert "quickAction={quickAction}" in viewport
+        assert "quickAction.prompt" in content
+        assert "disabled || phase !== 'idle'" in content
+
+    def test_agent_skills_include_copyable_usage_examples(self):
+        """技能页必须给出可直接粘贴到对话框的使用方式。"""
+        panel = _src("components/panel/AgentSkillsPanel.tsx")
+        assert "请使用「${skill.name}」" in panel
+        assert "复制使用示例" in panel
+        assert "copyToClipboard(usageExample)" in panel
+        assert "粘贴到对话框" in panel
+
     def test_team_panels_present(self):
         """团队互动流程图与团队面板组件必须存在。"""
         assert _src_exists("components/panel/TeamFlowPanel.tsx"), "丢失团队互动流程图组件"

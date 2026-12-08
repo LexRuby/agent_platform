@@ -29,11 +29,11 @@ import { SubagentHitlCard } from '@/components/chat/SubagentHitlCard';
 import { ArchiveDialog } from '@/components/dialog/ArchiveDialog';
 import { CreateCredentialDialog } from '@/components/dialog/CreateCredentialDialog';
 import { DeleteDialog } from '@/components/dialog/DeleteDialog';
+import { AgentSkillsPanel } from '@/components/panel/AgentSkillsPanel';
 import { ArtifactPanel } from '@/components/panel/ArtifactPanel';
 import { InvocationPanel } from '@/components/panel/InvocationPanel';
 import { KnowledgeBasePanel } from '@/components/panel/KnowledgeBasePanel';
 import { McpPanel } from '@/components/panel/McpPanel';
-import { AgentSkillsPanel } from '@/components/panel/AgentSkillsPanel';
 import { PanelDock, type PanelDescriptor, type PanelKey } from '@/components/panel/PanelDock.tsx';
 import { ResourceTabsPanel } from '@/components/panel/ResourceTabsPanel';
 import { TeamFlowPanel } from '@/components/panel/TeamFlowPanel';
@@ -64,6 +64,7 @@ import { useMessages } from '@/hooks/useMessages';
 import { useSessions } from '@/hooks/useSessions';
 import { useWorkspace } from '@/hooks/useWorkspace.ts';
 import { useTranslation } from '@/i18n/useI18n';
+import { getAgentQuickTask } from '@/utils/agentTasks';
 import { uuid } from '@/utils/uuid';
 
 interface ChatViewportProps {
@@ -249,6 +250,10 @@ export function ChatViewport({
 	const isPatentExtraction = agentRecord?.data.system_prompt.includes(
 		'agentforge-profile: patent-technology-extraction',
 	) ?? false;
+	const quickAction = useMemo(
+		() => getAgentQuickTask(agentRecord?.data.name ?? ''),
+		[agentRecord?.data.name],
+	);
 
 	useEffect(() => {
 		localStorage.setItem(PANEL_LAYOUT_KEY, JSON.stringify(panelLayout));
@@ -1226,6 +1231,7 @@ export function ChatViewport({
 									}
 									onConfigureModel={() => setCredentialOpen(true)}
 									batchMode={isPatentExtraction}
+									quickAction={quickAction}
 									onSend={send}
 									onUserConfirm={onUserConfirm}
 									onInterrupt={interrupt}

@@ -1,11 +1,14 @@
-import { BookText, ChevronDown, Search, SearchX, Wrench } from 'lucide-react';
+import { BookText, ChevronDown, Copy, Search, SearchX, Wrench } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { toast } from 'sonner';
 
 import type { AgentSkill } from '@/api';
 import { Markdown } from '@/components/markdown';
 import { PanelEmpty } from '@/components/panel/PanelEmpty';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
+import { copyToClipboard } from '@/utils/common';
 
 interface AgentSkillsPanelProps {
     /** 该 agent 的显示名（用于头部提示）。 */
@@ -130,6 +133,11 @@ function SkillCard({
 }) {
     const isRegistered = skill.source === 'registered';
     const expandable = Boolean(skill.markdown);
+    const usageExample = `请使用「${skill.name}」处理当前工作区中的材料，并按技能要求交付结果。如果缺少必要输入，请先告诉我需要补充什么。`;
+    const copyUsage = async () => {
+        if (await copyToClipboard(usageExample)) toast.success('使用示例已复制，粘贴到对话框即可');
+        else toast.error('复制失败，请展开技能后手动查看用法');
+    };
 
     return (
         <div className="rounded-lg border bg-card/60 px-2.5 py-2">
@@ -173,6 +181,19 @@ function SkillCard({
                     />
                 )}
             </button>
+            <div className="mt-1.5 flex justify-end border-t pt-1.5">
+                <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    className="h-6 gap-1 px-1.5 text-[11px] text-muted-foreground"
+                    title={usageExample}
+                    onClick={() => void copyUsage()}
+                >
+                    <Copy className="size-3" />
+                    复制使用示例
+                </Button>
+            </div>
             {skill.markdown && expanded && (
                 <div className="mt-2 border-t pt-2">
                     <Markdown className="text-xs">{skill.markdown}</Markdown>
