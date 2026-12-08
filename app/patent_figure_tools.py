@@ -9,7 +9,7 @@ from agentscope.message import TextBlock
 from agentscope.permission import PermissionBehavior, PermissionContext, PermissionDecision
 from agentscope.tool import ToolBase, ToolChunk
 
-from .patent_figures import build_patent_document, render_figure_package
+from .patent_figures import build_patent_document, refine_figure_package, render_figure_package
 
 _logger = logging.getLogger("agentforge.patent.figures")
 _FIGURE_PROMPT_MARKERS = (
@@ -26,6 +26,7 @@ def has_patent_figure_profile(prompt: str) -> bool:
 def patent_figure_tool_specs() -> list[tuple[str, str]]:
     return [
         (RenderPatentFigures.name, RenderPatentFigures.description),
+        (RefinePatentFigure.name, RefinePatentFigure.description),
         (BuildPatentDocx.name, BuildPatentDocx.description),
     ]
 
@@ -65,6 +66,11 @@ class RenderPatentFigures(_WorkspaceArtifactTool):
         "type": "object",
         "properties": {
             "case_name": {"type": "string", "description": "案件目录名，不得包含路径分隔符。"},
+            "color_mode": {
+                "type": "string",
+                "enum": ["grayscale"],
+                "description": "专利递交附图固定使用纯黑白，必须传 grayscale；省略时也默认 grayscale。",
+            },
             "figures": {
                 "type": "array",
                 "items": {
@@ -122,6 +128,33 @@ class RenderPatentFigures(_WorkspaceArtifactTool):
             return _result({"ok": False, "error": str(exc), "tool": self.name})
 
 
+class RefinePatentFigure(_WorkspaceArtifactTool):
+    name = "refine_patent_figure"
+    description = (
+        "只优化 figure_manifest.json 中指定 figure_number 的一幅附图，保持其他附图不变，"
+        "并自动重建清单中记录的同一份 DOCX。先读取清单，把该图需要保留的字段和修改后的 "
+        "steps 或 nodes/edges 一并放入 figure；不得重新生成整套附图。"
+    )
+    input_schema = {
+        "type": "object",
+        "properties": {
+            "manifest_path": {"type": "string", "description": "工作区内的 figure_manifest.json 相对路径。"},
+            "figure_number": {"type": "integer", "minimum": 1},
+            "figure": {
+                "type": "object",
+                "description": "指定图的更新字段，使用与 render_patent_figures 相同的 title/kind/steps/nodes/edges/embodiments/abstract 结构；未提供的字段保留原值。",
+            },
+        },
+        "required": ["manifest_path", "figure_number", "figure"],
+    }
+
+    async def call(self, **kwargs: Any) -> ToolChunk:
+        try:
+            return _result(refine_figure_package(self._workdir, kwargs))
+        except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
+            return _result({"ok": False, "error": str(exc), "tool": self.name})
+
+
 class BuildPatentDocx(_WorkspaceArtifactTool):
     name = "build_patent_docx"
     description = (
@@ -164,7 +197,7 @@ async def patent_figure_tools_for_agent(
             user_id, agent_id, session_id, workspace_id,
         )
         workdir = Path(workspace.workdir)
-        return [RenderPatentFigures(workdir), BuildPatentDocx(workdir)]
+        return [RenderPatentFigures(workdir), RefinePatentFigure(workdir), BuildPatentDocx(workdir)]
     except Exception:  # noqa: BLE001 — optional tools must not block chat assembly
         _logger.exception("专利附图工具装配失败: user=%s agent=%s", user_id, agent_id)
         return []
