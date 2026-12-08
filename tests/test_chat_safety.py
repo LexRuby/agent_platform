@@ -13,6 +13,7 @@
 """
 
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 
 import fakeredis
 import pytest
@@ -23,6 +24,7 @@ from agentscope.message._block import ToolCallState
 from agentscope.state import AgentState
 
 from app.chat_safety import (
+    _RUN_IDENTITY,
     _notify_failure_once,
     clear_paused,
     is_paused,
@@ -295,20 +297,49 @@ class TestFailureNotificationDeduplication:
         state = AgentState(session_id=SID)
         state.reply_id = "reply-failure-1"
         _seed_session(env["fake"], env["storage"], state)
+        team = SimpleNamespace(
+            role="worker", leader_session_id="leader-s", leader_agent_id="leader-a",
+        )
+        identity_token = _RUN_IDENTITY.set((SID, AGENT))
         calls = []
 
         async def original(_service, *args):
             calls.append(args)
 
-        for _ in range(2):
-            await _notify_failure_once(
-                env["svc"], U, SID, AGENT, None, "成员", "error", "失败", original,
-            )
-        assert len(calls) == 1
+        try:
+            for _ in range(2):
+                await _notify_failure_once(
+                    env["svc"], U, team, "成员", "error", "失败", original,
+                )
+            assert len(calls) == 1
+            assert calls[0][1] is team
 
-        state.reply_id = "reply-failure-2"
-        _seed_session(env["fake"], env["storage"], state)
-        await _notify_failure_once(
-            env["svc"], U, SID, AGENT, None, "成员", "error", "失败", original,
+            state.reply_id = "reply-failure-2"
+            _seed_session(env["fake"], env["storage"], state)
+            await _notify_failure_once(
+                env["svc"], U, team, "成员", "error", "失败", original,
+            )
+            assert len(calls) == 2
+        finally:
+            _RUN_IDENTITY.reset(identity_token)
+
+    async def test_patch_matches_current_team_less_signature(self, env):
+        """普通会话失败时也必须按官方新签名直达原函数。"""
+        await type(env["svc"])._notify_leader_of_failure(
+            env["svc"], U, None, "成员", "error", "失败",
         )
-        assert len(calls) == 2
+
+    async def test_safe_run_scopes_worker_identity(self, env):
+        seen = []
+
+        async def check_identity(*args):
+            seen.append(_RUN_IDENTITY.get())
+
+        # safe_run 的下一层是原始 run；用 _run_impl 记录当前上下文。
+        env["svc"]._run_impl = check_identity
+        await type(env["svc"]).run(env["svc"], U, SID, AGENT, Msg(
+            id="user-1", role="user", name="user",
+            content=[TextBlock(type="text", text="go")],
+        ))
+        assert seen == [(SID, AGENT)]
+        assert _RUN_IDENTITY.get() is None

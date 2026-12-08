@@ -52,6 +52,7 @@ leader——设计上合理（leader 必须知道成员死了），但与用户�
 
 import hashlib
 import logging
+from contextvars import ContextVar
 from typing import Any
 
 from agentscope.message import Msg
@@ -62,6 +63,9 @@ _logger = logging.getLogger("agentforge.chat_safety")
 PAUSED_KEY = "agentforge:flow:paused:{user_id}:{session_id}"
 _FAILURE_NOTIFICATION_KEY = "agentforge:flow:failure-notified:{user_id}:{session_id}:{identity}"
 _FAILURE_NOTIFICATION_TTL_SECS = 24 * 3600
+_RUN_IDENTITY: ContextVar[tuple[str, str] | None] = ContextVar(
+    "agentforge_chat_run_identity", default=None,
+)
 
 
 def _awaiting_tool_call_ids(context: list) -> set[str]:
@@ -111,14 +115,19 @@ async def is_paused(storage: Any, user_id: str, session_id: str) -> bool:
 async def _notify_failure_once(
     service: Any,
     user_id: str,
-    session_id: str,
-    agent_id: str,
     team_ctx: Any,
     worker_name: str,
     finished_reason: Any,
     detail: str,
     original: Any,
 ) -> None:
+    if getattr(team_ctx, "role", None) != "worker":
+        await original(service, user_id, team_ctx, worker_name, finished_reason, detail)
+        return
+
+    identity = _RUN_IDENTITY.get()
+    session_id = identity[0] if identity else team_ctx.leader_session_id
+    agent_id = identity[1] if identity else team_ctx.leader_agent_id
     record = await service._storage.get_session(  # noqa: SLF001
         user_id, agent_id, session_id,
     )
@@ -127,9 +136,9 @@ async def _notify_failure_once(
     identity_source = (
         f"{reply_id}:{reason}" if reply_id else f"{worker_name}:{reason}:{detail}"
     )
-    identity = hashlib.sha256(identity_source.encode()).hexdigest()[:24]
+    dedupe_id = hashlib.sha256(identity_source.encode()).hexdigest()[:24]
     key = _FAILURE_NOTIFICATION_KEY.format(
-        user_id=user_id, session_id=session_id, identity=identity,
+        user_id=user_id, session_id=session_id, identity=dedupe_id,
     )
     claimed = await service._storage._client.set(  # noqa: SLF001
         key, "1", nx=True, ex=_FAILURE_NOTIFICATION_TTL_SECS,
@@ -141,8 +150,7 @@ async def _notify_failure_once(
         )
         return
     await original(
-        service, user_id, session_id, agent_id, team_ctx, worker_name,
-        finished_reason, detail,
+        service, user_id, team_ctx, worker_name, finished_reason, detail,
     )
 
 
@@ -168,15 +176,13 @@ def _patch_failure_notifications() -> None:
     async def notify_once(
         self: ChatService,
         user_id: str,
-        session_id: str,
-        agent_id: str,
         team_ctx: Any,
         worker_name: str,
         finished_reason: Any,
         detail: str,
     ) -> None:
         await _notify_failure_once(
-            self, user_id, session_id, agent_id, team_ctx, worker_name,
+            self, user_id, team_ctx, worker_name,
             finished_reason, detail, original,
         )
 
@@ -202,6 +208,19 @@ def _patch_run_safety() -> None:
     from agentscope.app.storage import StorageBase
 
     original_run = ChatService.run
+
+    async def run_with_identity(
+        service: ChatService,
+        user_id: str,
+        session_id: str,
+        agent_id: str,
+        input_msg: Any,
+    ) -> None:
+        token = _RUN_IDENTITY.set((session_id, agent_id))
+        try:
+            await original_run(service, user_id, session_id, agent_id, input_msg)
+        finally:
+            _RUN_IDENTITY.reset(token)
 
     async def safe_run(
         self: ChatService,
@@ -250,7 +269,7 @@ def _patch_run_safety() -> None:
             record = await storage.get_session(user_id, agent_id, session_id)
             if record is None:
                 # 官方路径自己会报 404 语义，照常进入
-                await original_run(
+                await run_with_identity(
                     self, user_id, session_id, agent_id, input_msg,
                 )
                 return
@@ -273,7 +292,7 @@ def _patch_run_safety() -> None:
                 await clear_paused(
                     self._storage, user_id, [session_id],  # noqa: SLF001
                 )
-        await original_run(self, user_id, session_id, agent_id, input_msg)
+        await run_with_identity(self, user_id, session_id, agent_id, input_msg)
 
     ChatService.run = safe_run  # type: ignore[method-assign]
     _RUN_SAFETY_PATCHED = True
