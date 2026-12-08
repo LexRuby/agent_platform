@@ -24,13 +24,31 @@ def _font(size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.load_default(size=size)
 
 
+def _text_width(draw: ImageDraw.ImageDraw, text: str, font: Any) -> int:
+    bounds = draw.textbbox((0, 0), text, font=font)
+    return bounds[2] - bounds[0]
+
+
 def _wrapped_lines(draw: ImageDraw.ImageDraw, text: str, font: Any, width: int) -> list[str]:
     lines = []
     for paragraph in text.split("\n"):
         current = ""
         for token in re.findall(r"[A-Za-z0-9_./:+\-]+|\s+|.", paragraph):
+            if _text_width(draw, token, font) > width:
+                if current:
+                    lines.append(current.rstrip())
+                    current = ""
+                chunk = ""
+                for char in token:
+                    if chunk and _text_width(draw, chunk + char, font) > width:
+                        lines.append(chunk)
+                        chunk = char
+                    else:
+                        chunk += char
+                current = chunk
+                continue
             candidate = current + token
-            if current and draw.textbbox((0, 0), candidate, font=font)[2] > width:
+            if current and _text_width(draw, candidate, font) > width:
                 lines.append(current.rstrip())
                 current = token.lstrip()
             else:
@@ -48,6 +66,17 @@ _COLORS = {
     "purple": "#f1eafb",
     "gray": "#f3f4f6",
 }
+
+_GRAYSCALE_COLORS = {
+    "white": "#ffffff",
+    "blue": "#ffffff",
+    "green": "#ffffff",
+    "orange": "#ffffff",
+    "purple": "#ffffff",
+    "gray": "#ffffff",
+}
+
+COLOR_MODES = {"color", "grayscale"}
 
 
 def _scene(figure: dict[str, Any]) -> dict[str, Any]:
@@ -86,10 +115,14 @@ def _scene(figure: dict[str, Any]) -> dict[str, Any]:
     rows = max(int(node.get("row", 1)) for node in nodes)
     width = max(1600, 180 * columns + 360)
     column_width = (width - 120) / columns
+    probe = ImageDraw.Draw(Image.new("RGB", (10, 10)))
+    title = f"图{figure['number']} {figure['title']}"
+    title_lines = _wrapped_lines(probe, title, _font(44), width - 120)
     row_heights = {}
     row_offsets = {}
-    next_y = 140
-    probe = ImageDraw.Draw(Image.new("RGB", (10, 10)))
+    next_y = 140 + (len(title_lines) - 1) * 54
+    # 行间距同时容纳箭头和连线标签，避免标签白底盖住相邻节点文字。
+    row_gap = 84
     for row in range(1, rows + 1):
         row_nodes = [node for node in nodes if int(node.get("row", 1)) == row]
         max_lines = 1
@@ -100,7 +133,7 @@ def _scene(figure: dict[str, Any]) -> dict[str, Any]:
                 probe, node["label"], _font(32), max(100, node_width - 56),
             )
             max_lines = max(max_lines, len(lines))
-        row_heights[row] = max(240, max_lines * 42 + 72)
+        row_heights[row] = max(204 + row_gap, max_lines * 42 + 36 + row_gap)
         row_offsets[row] = next_y
         next_y += row_heights[row]
     height = next_y + 80
@@ -113,9 +146,9 @@ def _scene(figure: dict[str, Any]) -> dict[str, Any]:
         if row < 1 or column < 1 or row + row_span - 1 > rows or column + column_span - 1 > columns:
             raise ValueError(f"节点 {node['id']} 的行列位置超出画布")
         x = 60 + (column - 1) * column_width + 18
-        y = row_offsets[row] + 18
+        y = row_offsets[row] + row_gap / 2
         w = column_width * column_span - 36
-        h = sum(row_heights[index] for index in range(row, row + row_span)) - 36
+        h = sum(row_heights[index] for index in range(row, row + row_span)) - row_gap
         positioned[node["id"]] = {
             **node,
             "x": x,
@@ -128,6 +161,8 @@ def _scene(figure: dict[str, Any]) -> dict[str, Any]:
     return {
         "width": width,
         "height": height,
+        "title": title,
+        "title_lines": title_lines,
         "nodes": positioned,
         "edges": edges,
     }
@@ -145,7 +180,24 @@ def _boundary(node: dict[str, Any], side: str) -> tuple[float, float]:
 def _points(scene: dict[str, Any], edge: dict[str, Any]) -> list[tuple[float, float]]:
     source = scene["nodes"][edge["source"]]
     target = scene["nodes"][edge["target"]]
+    if source is target:
+        use_right = source["x"] + source["w"] + 120 < scene["width"]
+        side = "right" if use_right else "left"
+        direction = 1 if use_right else -1
+        start = (source["cx"] + direction * source["w"] / 2, source["cy"] - 42)
+        end = (source["cx"] + direction * source["w"] / 2, source["cy"] + 42)
+        outside = start[0] + direction * 84
+        return [start, (outside, start[1]), (outside, end[1]), end]
     route = edge.get("route") or "orth"
+    if (
+        not edge.get("route")
+        and int(target.get("row", 1)) > int(source.get("row", 1)) + 1
+        and abs(target["cx"] - source["cx"]) < 1
+    ):
+        start = _boundary(source, "right")
+        end = _boundary(target, "right")
+        outside = min(scene["width"] - 20, max(start[0], end[0]) + 48)
+        return [start, (outside, start[1]), (outside, end[1]), end]
     if route in ("left", "right") and (
         target["cy"] < source["cy"] - 20 or edge.get("back")
     ):
@@ -233,22 +285,94 @@ def _svg_points(points: list[tuple[float, float]]) -> str:
     return " ".join(f"{x:g},{y:g}" for x, y in points)
 
 
-def render_scene(figure: dict[str, Any], png_path: Path, svg_path: Path, mmd_path: Path) -> None:
+def _overlap_area(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float:
+    width = max(0, min(a[2], b[2]) - max(a[0], b[0]))
+    height = max(0, min(a[3], b[3]) - max(a[1], b[1]))
+    return width * height
+
+
+def _edge_label_layout(
+    scene: dict[str, Any],
+    points: list[tuple[float, float]],
+    label: str,
+    draw: ImageDraw.ImageDraw,
+    previous: list[dict[str, Any]],
+) -> dict[str, Any]:
+    font = _font(25)
+    lines = _wrapped_lines(draw, label, font, 320)
+    line_widths = [_text_width(draw, line, font) for line in lines]
+    width = max(line_widths) + 16
+    height = len(lines) * 32 + 10
+    node_rects = [
+        (node["x"] - 8, node["y"] - 8, node["x"] + node["w"] + 8, node["y"] + node["h"] + 8)
+        for node in scene["nodes"].values()
+    ]
+    label_rects = [item["rect"] for item in previous]
+    # 候选位置优先贴近原连线；与节点、既有标签碰撞或出界时提高代价。
+    candidates = []
+    for segment_index, (start, finish) in enumerate(zip(points[:-1], points[1:])):
+        distance = math.dist(start, finish)
+        if distance == 0:
+            continue
+        normal_x = -(finish[1] - start[1]) / distance
+        normal_y = (finish[0] - start[0]) / distance
+        for fraction in (0.5, 0.35, 0.65):
+            base_x = start[0] + (finish[0] - start[0]) * fraction
+            base_y = start[1] + (finish[1] - start[1]) * fraction
+            for offset in (0, 56, -56, 132, -132, 220, -220):
+                x = base_x + normal_x * offset
+                y = base_y + normal_y * offset
+                rect = (x - width / 2, y - height / 2, x + width / 2, y + height / 2)
+                score = segment_index * 2 + abs(fraction - 0.5) * 10 + abs(offset) / 50
+                if rect[0] < 12 or rect[1] < 110 or rect[2] > scene["width"] - 12 or rect[3] > scene["height"] - 12:
+                    score += 1_000_000
+                for other in [*node_rects, *label_rects]:
+                    overlap = _overlap_area(rect, other)
+                    if overlap:
+                        score += 100_000 + overlap * 100
+                candidates.append((score, x, y, rect))
+    if not candidates:
+        raise ValueError(f"连线标签无法布局: {label}")
+    _, x, y, rect = min(candidates, key=lambda item: item[0])
+    return {
+        "label": label,
+        "lines": lines,
+        "line_widths": line_widths,
+        "x": x,
+        "y": y,
+        "rect": rect,
+        "font": font,
+    }
+
+
+def render_scene(
+    figure: dict[str, Any],
+    png_path: Path,
+    svg_path: Path,
+    mmd_path: Path,
+    color_mode: str = "color",
+) -> None:
+    if color_mode not in COLOR_MODES:
+        raise ValueError("color_mode 必须是 color 或 grayscale")
     scene = _scene(figure)
     width = scene["width"]
     height = scene["height"]
     image = Image.new("RGB", (width, height), "white")
     draw = ImageDraw.Draw(image)
     title_font = _font(44)
-    title = f"图{figure['number']} {figure['title']}"
-    title_width = draw.textbbox((0, 0), title, font=title_font)[2]
-    draw.text(((width - title_width) / 2, 42), title, fill="black", font=title_font)
     svg = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
         '<defs><marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="black"/></marker></defs>',
         f'<rect width="{width}" height="{height}" fill="white"/>',
-        f'<text x="{width / 2}" y="76" text-anchor="middle" font-size="44" font-family="SimHei,sans-serif">{html.escape(title)}</text>',
     ]
+    for index, line in enumerate(scene["title_lines"]):
+        title_width = _text_width(draw, line, title_font)
+        title_y = 42 + index * 54
+        draw.text(((width - title_width) / 2, title_y), line, fill="black", font=title_font)
+        svg.append(
+            f'<text x="{width / 2}" y="{title_y + 34}" text-anchor="middle" font-size="44" '
+            f'font-family="SimHei,sans-serif">{html.escape(line)}</text>'
+        )
     mermaid = ["flowchart TD"]
     edge_labels = []
     node_ids = {}
@@ -271,13 +395,13 @@ def render_scene(figure: dict[str, Any], png_path: Path, svg_path: Path, mmd_pat
             f'    {node_ids[edge["source"]]} {link} {label} {node_ids[edge["target"]]}'
         )
         if edge.get("label"):
-            label = str(edge["label"])
-            x = (points[0][0] + points[-1][0]) / 2
-            y = (points[0][1] + points[-1][1]) / 2
-            edge_labels.append((label, x, y))
+            edge_labels.append(
+                _edge_label_layout(scene, points, str(edge["label"]), draw, edge_labels)
+            )
 
+    colors = _GRAYSCALE_COLORS if color_mode == "grayscale" else _COLORS
     for node in scene["nodes"].values():
-        color = _COLORS.get(str(node.get("color") or "white").lower(), "#ffffff")
+        color = colors.get(str(node.get("color") or "white").lower(), "#ffffff")
         dashed = bool(node.get("dashed"))
         draw.rounded_rectangle(
             (node["x"], node["y"], node["x"] + node["w"], node["y"] + node["h"]),
@@ -316,21 +440,22 @@ def render_scene(figure: dict[str, Any], png_path: Path, svg_path: Path, mmd_pat
                 f'font-family="SimHei,sans-serif">{html.escape(line)}</text>'
             )
             text_y += line_height
-    for label, x, y in edge_labels:
-        label_font = _font(25)
-        bounds = draw.textbbox((0, 0), label, font=label_font)
-        draw.rectangle(
-            (x - bounds[2] / 2 - 7, y - 21, x + bounds[2] / 2 + 7, y + 23),
-            fill="white",
-        )
-        draw.text((x - bounds[2] / 2, y - 15), label, fill="black", font=label_font)
+    for item in edge_labels:
+        left, top, right, bottom = item["rect"]
+        draw.rectangle((left, top, right, bottom), fill="white")
         svg.append(
-            f'<rect x="{x - bounds[2] / 2 - 7}" y="{y - 21}" width="{bounds[2] + 14}" height="44" fill="white"/>'
+            f'<rect x="{left:g}" y="{top:g}" width="{right - left:g}" height="{bottom - top:g}" fill="white"/>'
         )
-        svg.append(
-            f'<text x="{x}" y="{y + 7}" text-anchor="middle" font-size="25" '
-            f'font-family="SimHei,sans-serif">{html.escape(label)}</text>'
-        )
+        text_y = item["y"] - len(item["lines"]) * 32 / 2
+        for line, line_width in zip(item["lines"], item["line_widths"]):
+            draw.text(
+                (item["x"] - line_width / 2, text_y), line, fill="black", font=item["font"],
+            )
+            svg.append(
+                f'<text x="{item["x"]:g}" y="{text_y + 22:g}" text-anchor="middle" font-size="25" '
+                f'font-family="SimHei,sans-serif">{html.escape(line)}</text>'
+            )
+            text_y += 32
     image.save(png_path, format="PNG", dpi=(300, 300))
     svg.append("</svg>")
     svg_path.write_text("\n".join(svg), encoding="utf-8")

@@ -4,7 +4,17 @@ import xml.etree.ElementTree as ET
 import pytest
 from PIL import Image, ImageDraw
 
-from app.patent_figure_scene import _font, _node_lines, _scene, _wrapped_lines, render_scene
+from app.patent_figure_scene import (
+    _GRAYSCALE_COLORS,
+    _edge_label_layout,
+    _font,
+    _node_lines,
+    _overlap_area,
+    _points,
+    _scene,
+    _wrapped_lines,
+    render_scene,
+)
 from app.patent_figures import render_figure_package
 
 
@@ -30,6 +40,10 @@ def _complex_figure():
         ],
         "embodiments": ["实施例一"],
     }
+
+
+def test_patent_grayscale_mode_is_pure_black_and_white():
+    assert set(_GRAYSCALE_COLORS.values()) == {"#ffffff"}
 
 
 def test_complex_scene_renders_branches_side_records_and_feedback(tmp_path):
@@ -97,3 +111,45 @@ def test_long_labels_expand_row_height_instead_of_overflowing():
     node = scene["nodes"]["input"]
     assert node["h"] >= len(_node_lines(node)) * 42 + 36
     assert scene["height"] > 1210
+
+
+def test_edge_labels_stay_inside_canvas_and_do_not_cover_nodes():
+    scene = _scene(_complex_figure())
+    draw = ImageDraw.Draw(Image.new("RGB", (10, 10)))
+    layouts = []
+    for edge in scene["edges"]:
+        if not edge.get("label"):
+            continue
+        layout = _edge_label_layout(scene, _points(scene, edge), edge["label"], draw, layouts)
+        layouts.append(layout)
+        left, top, right, bottom = layout["rect"]
+        assert left >= 0 and top >= 0
+        assert right <= scene["width"] and bottom <= scene["height"]
+        for node in scene["nodes"].values():
+            node_rect = (node["x"], node["y"], node["x"] + node["w"], node["y"] + node["h"])
+            assert _overlap_area(layout["rect"], node_rect) == 0
+
+
+def test_self_loop_leaves_node_text_unobstructed(tmp_path):
+    figure = _complex_figure()
+    figure["edges"] = [{
+        "source": "input",
+        "target": "input",
+        "label": "功能-功能关系（促进/抑制/依赖）",
+        "dashed": True,
+    }]
+    scene = _scene(figure)
+    points = _points(scene, figure["edges"][0])
+    assert min(point[1] for point in points) >= scene["nodes"]["input"]["y"]
+    render_scene(figure, tmp_path / "self.png", tmp_path / "self.svg", tmp_path / "self.mmd")
+    assert "功能-功能关系" in (tmp_path / "self.svg").read_text(encoding="utf-8")
+
+
+def test_long_ascii_token_and_title_are_wrapped_to_canvas():
+    figure = _complex_figure()
+    figure["title"] = "超长附图标题" * 30
+    figure["nodes"][0]["label"] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ" * 20
+    scene = _scene(figure)
+    assert len(scene["title_lines"]) > 1
+    assert len(_node_lines(scene["nodes"]["input"])) > 1
+    assert scene["nodes"]["input"]["h"] >= len(_node_lines(scene["nodes"]["input"])) * 42 + 36
