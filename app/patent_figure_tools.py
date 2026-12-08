@@ -58,7 +58,7 @@ class RenderPatentFigures(_WorkspaceArtifactTool):
     description = (
         "在当前工作区实际生成专利附图，直接落盘 PNG（300 DPI）、SVG、"
         "Mermaid .mmd 源文件、附图说明和 figure_manifest.json。"
-        "每幅图必须给出连续 number、title、steps 和对应 embodiments；"
+        "每幅图必须给出连续 number、title、steps（或 nodes/edges）和对应 embodiments；"
         "abstract=true 指定摘要附图。只返回路径与校验结果，不把图片塞回上下文。"
     )
     input_schema = {
@@ -74,10 +74,41 @@ class RenderPatentFigures(_WorkspaceArtifactTool):
                         "title": {"type": "string"},
                         "kind": {"type": "string"},
                         "steps": {"type": "array", "items": {"type": "string"}},
+                        "nodes": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "id": {"type": "string"},
+                                    "label": {"type": "string"},
+                                    "row": {"type": "integer", "minimum": 1},
+                                    "column": {"type": "integer", "minimum": 1},
+                                    "row_span": {"type": "integer", "minimum": 1},
+                                    "col_span": {"type": "integer", "minimum": 1},
+                                    "color": {"type": "string", "enum": ["white", "blue", "green", "orange", "purple", "gray"]},
+                                    "dashed": {"type": "boolean"},
+                                },
+                                "required": ["id", "label", "row", "column"],
+                            },
+                        },
+                        "edges": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "source": {"type": "string"},
+                                    "target": {"type": "string"},
+                                    "label": {"type": "string"},
+                                    "dashed": {"type": "boolean"},
+                                    "route": {"type": "string", "enum": ["orth", "direct", "left", "right"]},
+                                },
+                                "required": ["source", "target"],
+                            },
+                        },
                         "embodiments": {"type": "array", "items": {"type": "string"}},
                         "abstract": {"type": "boolean"},
                     },
-                    "required": ["number", "title", "steps", "embodiments"],
+                    "required": ["number", "title", "embodiments"],
                 },
             },
         },

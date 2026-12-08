@@ -80,6 +80,26 @@ def test_build_docx_embeds_real_images_and_editable_sources(tmp_path):
     assert any("可编辑源文件" in text and ".mmd" in text for text in paragraphs)
 
 
+def test_docx_inserts_figures_next_to_matching_embodiments(tmp_path):
+    Document = pytest.importorskip("docx").Document
+    payload = _payload()
+    payload["figures"][0]["embodiments"] = ["实施例一"]
+    payload["figures"][1]["embodiments"] = ["实施例二"]
+    rendered = render_figure_package(tmp_path, payload)
+    source = tmp_path / "具体实施方式.md"
+    source.write_text(
+        "# 具体实施方式\n\n## 实施例一\n\n内容A\n\n## 实施例二\n\n内容B\n",
+        encoding="utf-8",
+    )
+    result = build_patent_document(tmp_path, {
+        "source_path": source.name,
+        "manifest_path": rendered["manifest"],
+    })
+    paragraphs = [p.text for p in Document(tmp_path / result["docx"]).paragraphs]
+    assert paragraphs.index("内容A") < paragraphs.index("图1 方法流程") < paragraphs.index("内容B")
+    assert paragraphs.index("内容B") < paragraphs.index("图2 系统架构")
+
+
 def test_render_rejects_invalid_numbering_and_missing_embodiments(tmp_path):
     payload = _payload()
     payload["figures"][0]["number"] = 2
@@ -147,3 +167,4 @@ def test_patent_prompts_require_real_figure_tools():
     assert "无法出图" in templates["专利公式图表智能体"]
     assert "没有图片文件" in templates["专利说明书摘要智能体"]
     assert "build_patent_docx" in templates["专利公式图表智能体"]
+    assert "禁止逐图或分批调用" in templates["专利公式图表智能体"]

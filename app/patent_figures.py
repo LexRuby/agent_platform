@@ -10,6 +10,8 @@ from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont
 
+from .patent_figure_scene import render_scene
+
 _FONTS = (
     "/usr/share/fonts/simhei/SimHei.ttf",
     "/usr/share/fonts/google-droid-fonts/DroidSansFallback.ttf",
@@ -73,6 +75,8 @@ def _normalise_figures(figures: Any) -> list[dict[str, Any]]:
             "title": title,
             "kind": str(raw.get("kind") or "流程图"),
             "steps": labels,
+            "nodes": raw.get("nodes"),
+            "edges": raw.get("edges"),
             "embodiments": embodiments,
             "abstract": bool(raw.get("abstract")),
         })
@@ -207,9 +211,7 @@ def render_figure_package(workdir: Path, payload: dict[str, Any]) -> dict[str, A
         png = output_dir / f"{stem}.png"
         svg = output_dir / f"{stem}.svg"
         mmd = output_dir / f"{stem}.mmd"
-        _render_png(figure, png)
-        _render_svg(figure, svg)
-        mmd.write_text(_mermaid(figure), encoding="utf-8")
+        render_scene(figure, png, svg, mmd)
         with Image.open(png) as image:
             if image.width < 1200 or image.info.get("dpi", (0, 0))[0] < 299:
                 raise ValueError(f"图{figure['number']} PNG 尺寸或 DPI 校验失败")
@@ -286,6 +288,29 @@ def _append_markdown(document: Document, text: str) -> None:
         index += 1
 
 
+def _append_figures(document: Document, workdir: Path, figures: list[dict]) -> None:
+    from docx.shared import Inches
+
+    for figure in figures:
+        document.add_heading(f"图{figure['number']} {figure['title']}", level=2)
+        document.add_paragraph(f"对应实施例：{'、'.join(figure['embodiments'])}")
+        document.add_picture(str(_workspace_path(workdir, figure["png"])), width=Inches(5.8))
+        document.add_paragraph(
+            f"可编辑源文件：{figure['mmd']}；矢量文件：{figure['svg']}",
+        )
+
+
+def _embodiment_sections(text: str) -> list[tuple[str | None, str]]:
+    sections: list[tuple[str | None, list[str]]] = [(None, [])]
+    for line in text.splitlines():
+        heading = re.match(r"^#{1,4}\s+(.*实施例.*)$", line.strip())
+        if heading:
+            sections.append((heading.group(1), []))
+        else:
+            sections[-1][1].append(line)
+    return [(title, "\n".join(lines)) for title, lines in sections]
+
+
 def build_patent_document(workdir: Path, payload: dict[str, Any]) -> dict[str, Any]:
     source_path = _workspace_path(workdir, str(payload.get("source_path") or ""))
     manifest_path = _workspace_path(workdir, str(payload.get("manifest_path") or ""))
@@ -301,19 +326,29 @@ def build_patent_document(workdir: Path, payload: dict[str, Any]) -> dict[str, A
     output_path = _workspace_path(workdir, output_value)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     from docx import Document
-    from docx.shared import Inches
 
     document = Document()
-    _append_markdown(document, source_path.read_text(encoding="utf-8"))
-    document.add_page_break()
-    document.add_heading("附图", level=1)
-    for figure in figures:
-        document.add_heading(f"图{figure['number']} {figure['title']}", level=2)
-        document.add_paragraph(f"对应实施例：{'、'.join(figure['embodiments'])}")
-        document.add_picture(str(_workspace_path(workdir, figure["png"])), width=Inches(5.8))
-        document.add_paragraph(
-            f"可编辑源文件：{figure['mmd']}；矢量文件：{figure['svg']}",
-        )
+    inserted = set()
+    for section, markdown in _embodiment_sections(source_path.read_text(encoding="utf-8")):
+        _append_markdown(document, markdown)
+        if section is None:
+            continue
+        matched = [
+            figure for figure in figures
+            if figure["number"] not in inserted and any(
+                embodiment in section or section in embodiment
+                for embodiment in figure["embodiments"]
+            )
+        ]
+        if matched:
+            _append_figures(document, workdir, matched)
+            inserted.update(figure["number"] for figure in matched)
+    remaining = [figure for figure in figures if figure["number"] not in inserted]
+    if remaining:
+        document.add_page_break()
+        document.add_heading("附图", level=1)
+        _append_figures(document, workdir, remaining)
+    document.add_heading("附图与可编辑源文件索引", level=1)
     document.add_paragraph(f"摘要附图：图{manifest['abstract_figure']}。")
     document.save(output_path)
     return {
