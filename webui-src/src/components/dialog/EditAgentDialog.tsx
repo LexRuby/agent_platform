@@ -5,14 +5,14 @@ import { useTranslation } from 'react-i18next';
 import type { AgentView, ContextConfig, InviteConfig, ReActConfig } from '@/api';
 import { agentGroupApi } from '@/api';
 import { agentVersionApi, type AgentVersionStatus } from '@/api/agentVersion';
-import { GroupPicker } from '@/components/form/GroupPicker';
-import { MemberPicker } from '@/components/form/MemberPicker';
 import {
 	AgentFormFields,
 	defaultAgentFormValues,
 	type AgentFormValues,
 	type AgentSection,
 } from '@/components/form/AgentFormFields';
+import { GroupPicker } from '@/components/form/GroupPicker';
+import { MemberPicker } from '@/components/form/MemberPicker';
 import type { SchemaFormValue } from '@/components/form/SchemaForm';
 import { Alert, AlertDescription } from '@/components/ui/alert.tsx';
 import { Badge } from '@/components/ui/badge';

@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import * as mime from 'mime-types';
 import { useEffect, useRef, useState } from 'react';
+import { createContext, useContext } from 'react';
 
 import { renderToolCall } from './tool-renderers';
 import { countDiffStats, DiffStats, getResultDiff } from './tool-renderers/_shared';
@@ -45,7 +46,10 @@ import {
 } from '@/components/ui/collapsible.tsx';
 import { Message, MessageFooter, MessageContent } from '@/components/ui/message';
 import { useAudioBlock, useReplayController } from '@/context/AudioContext';
-import { createContext, useContext } from 'react';
+import { useTranslation } from '@/i18n/useI18n';
+import { cn } from '@/lib/utils';
+import { formatNumber, formatTime } from '@/utils/common';
+import 'streamdown/styles.css';
 
 /**
  * 主理会话中为 true：团队消息（hint <team-message>）在消息流里
@@ -54,10 +58,6 @@ import { createContext, useContext } from 'react';
  * 普通 agent 会话保持完整折叠块（那里没有驾驶舱）。
  */
 export const TeamHintCompactContext = createContext(false);
-import { useTranslation } from '@/i18n/useI18n';
-import { cn } from '@/lib/utils';
-import { formatNumber, formatTime } from '@/utils/common';
-import 'streamdown/styles.css';
 
 /**
  * A run of *consecutive* tool calls (of any name) collapsed into a single

@@ -58,9 +58,9 @@ import {
 } from '@/components/ui/sidebar';
 import { AudioProvider } from '@/context/AudioContext';
 import { useAgents } from '@/hooks/useAgents';
-import { PublishAgentDialog } from '@/pages/account/AgentManagement';
 import { useSessions } from '@/hooks/useSessions';
 import { useTranslation } from '@/i18n/useI18n.ts';
+import { PublishAgentDialog } from '@/pages/account/AgentManagement';
 
 /**
  * The chat page's outer shell. Responsibilities split cleanly:

@@ -17,6 +17,8 @@
  * - 统计行：N 位成员 · N 次协作 · N 次工具调用 · 运行 Xs
  * - Tab：团队动态（时间轴）/ 工作流（阶段）/ 成员（卡片+互动）/ 产物（汇报全文）
  */
+import type { Msg } from '@agentscope-ai/agentscope/message';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
         AlertTriangle,
         CheckCircle2,
@@ -36,10 +38,9 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AnimatePresence, motion } from 'framer-motion';
 
-import type { Msg } from '@agentscope-ai/agentscope/message';
 
+import { Markdown } from '@/components/markdown';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -48,7 +49,6 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from '@/components/ui/dialog';
-import { Markdown } from '@/components/markdown';
 
 export interface FlowEvent {
         kind:
