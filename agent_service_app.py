@@ -76,6 +76,7 @@ from app.auth import (
 from app.ark_credential import ArkCredential, sync_ark_models
 from app.chat_error_diagnostics import patch_chat_setup_diagnostics
 from app.context_policy import ContextPolicyAgent
+from app.model_error_diagnostics import patch_ark_model_diagnostics
 from app.observability import (
     ObservabilityASGIMiddleware,
     patch_runtime_observability,
@@ -127,6 +128,7 @@ _solidify_factory = make_solidify_factory(storage)
 patch_chat_first_workspace_instructions()
 patch_session_defaults()
 patch_chat_setup_diagnostics()
+patch_ark_model_diagnostics()
 
 # 运行时 patch 链（必须在 create_app **之前**）：ChatService.__init__ 的
 # ``self._agent_cls = custom_agent_cls or Agent`` 在构造时固化类引用，
