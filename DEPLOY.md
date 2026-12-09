@@ -136,6 +136,8 @@ python -m pytest tests/ -q
 python -m scripts.smoke_llm       # 期望：provider=doubao ... 回复: 成功
 ```
 
+> **真实智能体交付必须继续执行 `TESTS.md` 的《真实智能体验收与防复发守则》**：每个智能体至少两个不同输入 case，分别核验内容、结构、真实呈现和性能；`completed`、文件存在或冒烟成功均不得单独作为交付结论。涉及附图、DOCX、下载或前端展示时，必须增加真实浏览器验证。
+
 > 旧工单服务（app/main.py，:8200/:8100）及其 systemd unit `agentforge.service` 已于 2026-09-03
 > 彻底删除；主服务入口见步骤 5（agentforge-svc，:30000）。
 
