@@ -284,6 +284,10 @@ async def test_figure_tools_are_scoped_and_bound_to_current_workspace(tmp_path):
         "build_patent_docx",
     ]
     assert workspaces.workspace_id == "bound-workspace"
+    claim_tools = await patent_figure_tools_for_agent(
+        Storage("你是「专利权利要求智能体」"), Workspaces(), "u", "a", "s",
+    )
+    assert "render_patent_figures" in [tool.name for tool in claim_tools]
     assert await patent_figure_tools_for_agent(
         Storage("普通助手"), Workspaces(), "u", "a", "s",
     ) == []
@@ -291,8 +295,10 @@ async def test_figure_tools_are_scoped_and_bound_to_current_workspace(tmp_path):
 
 def test_patent_prompts_require_real_figure_tools():
     templates = {item["name"]: item["content"] for item in list_prompt_templates()}
-    for name in ("专利公式图表智能体", "专利具体实施方式智能体", "专利说明书摘要智能体"):
+    for name in ("专利公式图表智能体", "专利具体实施方式智能体", "专利说明书摘要智能体", "专利权利要求智能体"):
         assert "render_patent_figures" in templates[name]
+    assert "摘要附图建议（未生成图片）" in templates["专利权利要求智能体"]
+    assert "不得只写“图1”而缺少图片文件" in templates["专利权利要求智能体"]
     assert "无法出图" in templates["专利公式图表智能体"]
     assert "没有图片文件" in templates["专利说明书摘要智能体"]
     assert "build_patent_docx" in templates["专利公式图表智能体"]
