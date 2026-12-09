@@ -42,6 +42,7 @@ DEPRECATED_PATENT_AGENT_NAMES = ("专利背景与发明内容智能体",)
 PATENT_REACT_LIMITS = {
     "专利上位概括智能体": 20,
     "专利公式图表智能体": 20,
+    "专利背景技术智能体": 20,
 }
 
 USERS_DIR = BASE_DIR / "data" / "users"

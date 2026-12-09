@@ -27,6 +27,15 @@ def test_patent_agents_are_installable():
         assert "agentforge-profile: patent-drafting" in templates[name], name
 
 
+def test_background_prompt_has_bounded_single_pass_research():
+    content = _templates()["专利背景技术智能体"]
+    assert "search_patents` 全过程最多一次" in content
+    assert "get_patent_details` 最多一次" in content
+    assert "check_patent_terminology` 最多一次" in content
+    assert "只用 Write 完整写入一次" in content
+    assert _max_iters("专利背景技术智能体") == 20
+
+
 def test_iteration_limits_are_scoped_to_known_looping_agents():
     assert _max_iters("专利上位概括智能体") == 20
     assert _max_iters("专利公式图表智能体") == 20

@@ -90,6 +90,17 @@ async def test_policy_can_be_disabled_for_benchmark(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_background_agent_cannot_enter_incremental_edit_loop():
+    toolkit = _toolkit()
+    toolkit.tool_groups[0].tools.append(_Tool("Edit"))
+
+    filtered = filter_toolkit_for_prompt(toolkit, "你是「专利背景技术智能体」")
+
+    assert all(tool.name != "Edit" for tool in filtered.tool_groups[0].tools)
+    assert any(tool.name == "Read" for tool in filtered.tool_groups[0].tools)
+
+
+@pytest.mark.asyncio
 async def test_other_agents_keep_the_complete_toolkit():
     toolkit = _toolkit()
     original_groups = toolkit.tool_groups.copy()

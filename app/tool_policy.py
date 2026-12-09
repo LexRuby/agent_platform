@@ -6,6 +6,8 @@ from typing import Any
 from agentscope.tool import ToolGroup, Toolkit
 
 _CLAIMS_PROMPT_MARKER = "你是「专利权利要求智能体」"
+_BACKGROUND_PROMPT_MARKER = "你是「专利背景技术智能体」"
+_BACKGROUND_EXCLUDED_TOOLS = {"Edit", "MultiEdit"}
 _CLAIMS_EXCLUDED_TOOLS = {
     "TaskCreate",
     "TaskList",
@@ -27,6 +29,13 @@ def filter_toolkit_for_prompt(toolkit: Toolkit, prompt: str) -> Toolkit:
     if os.environ.get("AGENTFORGE_CLAIMS_TOOL_POLICY") == "0":
         return toolkit
     if not is_single_case_claims_prompt(prompt):
+        if _BACKGROUND_PROMPT_MARKER in prompt:
+            for group in toolkit.tool_groups:
+                if group.name == "basic":
+                    group.tools = [
+                        tool for tool in group.tools
+                        if tool.name not in _BACKGROUND_EXCLUDED_TOOLS
+                    ]
         return toolkit
     deferred = []
     for group in toolkit.tool_groups:

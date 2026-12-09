@@ -127,6 +127,17 @@ async def test_profile_agent_gets_patent_search_and_quality_tools():
 
 
 @pytest.mark.asyncio
+async def test_single_search_agents_get_scoped_budget():
+    tools = await pst.patent_search_tools_for_agent(
+        _Storage(pst.PATENT_AGENT_PROFILE_MARKER + "\n你是「专利发明内容智能体」"),
+        "admin",
+        "agent-1",
+    )
+    search = next(tool for tool in tools if tool.name == "search_patents")
+    assert search._search_budget == 1
+
+
+@pytest.mark.asyncio
 async def test_regular_agent_does_not_get_patent_search_tools():
     tools = await pst.patent_search_tools_for_agent(
         _Storage("普通助手"), "admin", "agent-2",
@@ -191,6 +202,26 @@ async def test_identical_search_uses_session_cache(monkeypatch):
     assert len(calls) == 2
     assert "cache_hit" not in json.loads(first.content[0].text)
     assert json.loads(second.content[0].text)["cache_hit"] is True
+
+
+@pytest.mark.asyncio
+async def test_background_search_budget_never_calls_remote_twice(monkeypatch):
+    calls = []
+
+    async def fake_call_backend(spec, arguments):
+        calls.append(arguments)
+        return {"data": [{"pubid": "CN-budget", "title": "首次检索结果"}]}
+
+    monkeypatch.setattr(pst, "call_backend", fake_call_backend)
+    tool = pst.PatentRegistrySearchTool(
+        pst._tool_specs()["search_patents"], {}, search_budget=1,
+    )
+    await tool.call(mode="natural", query="第一组查询", size=10)
+    second = json.loads((await tool.call(mode="natural", query="第二组查询", size=10)).content[0].text)
+
+    assert len(calls) == 1
+    assert second["budget_exceeded"] is True
+    assert second["data"][0]["pubid"] == "CN-budget"
 
 
 @pytest.mark.asyncio

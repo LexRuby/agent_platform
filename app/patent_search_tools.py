@@ -40,6 +40,13 @@ _DEFAULT_TOOL_NAMES = (
     "get_patent_details",
     "search_journals",
 )
+_SINGLE_SEARCH_AGENT_MARKERS = (
+    "你是「专利背景技术智能体」",
+    "你是「专利发明内容智能体」",
+    "你是「专利具体实施方式智能体」",
+    "你是「专利权利要求智能体」",
+    "你是「专利划界检索智能体」",
+)
 
 # search_patents / search_by_principle 返回的每条专利含 90+ 字段（scies_dict、
 # desc_detail、claimsIndList 等正文级大字段），整篇灌回会把单轮上下文撑到几十万
@@ -126,10 +133,18 @@ class PatentRegistrySearchTool(ToolBase):
     is_concurrency_safe = True
     is_read_only = True
 
-    def __init__(self, spec: dict, evidence_cache: dict[str, dict]) -> None:
+    def __init__(
+        self,
+        spec: dict,
+        evidence_cache: dict[str, dict],
+        search_budget: int | None = None,
+    ) -> None:
         super().__init__()
         self._spec = spec
         self._evidence_cache = evidence_cache
+        self._search_budget = search_budget
+        self._search_call_count = 0
+        self._last_search_payload: dict | None = None
         self._backend_unavailable = False
         self._search_lock = asyncio.Lock()
         self._search_cache: dict[str, dict] = {}
@@ -161,6 +176,16 @@ class PatentRegistrySearchTool(ToolBase):
 
     async def call(self, **kwargs: Any) -> ToolChunk:
         detail_fields: set[str] | None = None
+        if self.name == "search_patents" and self._search_budget is not None:
+            if self._search_call_count >= self._search_budget:
+                payload = self._last_search_payload or {"data": []}
+                payload = {
+                    **payload,
+                    "warning": "本会话检索预算已用完，未访问远端；请基于已有结果完成交付。",
+                    "budget_exceeded": True,
+                }
+                return ToolChunk(content=[TextBlock(text=json.dumps(payload, ensure_ascii=False))])
+            self._search_call_count += 1
         payload = (
             await self._cached_search(kwargs)
             if self.name in ("search_patents", "search_by_principle", "search_journals")
@@ -232,6 +257,8 @@ class PatentRegistrySearchTool(ToolBase):
             payload = await call_backend(self._spec, kwargs)
         if self.name in ("search_patents", "search_by_principle"):
             payload = _trim_patent_list(payload)
+            if self.name == "search_patents":
+                self._last_search_payload = payload
         elif self.name == "get_patent_details":
             payload = _trim_detail_patents(payload, detail_fields)
         text = json.dumps(payload, ensure_ascii=False)
@@ -331,9 +358,14 @@ async def patent_search_tools_for_agent(
     evidence_cache: dict[str, dict] = {}
     from .patent_quality_tools import patent_quality_tools
 
+    single_search_agent = any(marker in prompt for marker in _SINGLE_SEARCH_AGENT_MARKERS)
     tools = [
         *(
-            PatentRegistrySearchTool(specs[name], evidence_cache)
+            PatentRegistrySearchTool(
+                specs[name],
+                evidence_cache,
+                search_budget=1 if name == "search_patents" and single_search_agent else None,
+            )
             for name in _DEFAULT_TOOL_NAMES
         ),
         *patent_quality_tools(),
