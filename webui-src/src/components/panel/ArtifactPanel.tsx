@@ -120,9 +120,9 @@ export function ArtifactPanel({ agentId, sessionId, activity }: ArtifactPanelPro
 				</Button>
 			</div>
 			{files.map((file) => (
-				<div key={file.path} className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-muted">
-					{file.path.includes('/') ? <Folder className="size-3.5 shrink-0 text-muted-foreground" /> : <File className="size-3.5 shrink-0 text-muted-foreground" />}
-					<span className="min-w-0 flex-1 truncate text-xs" title={file.path}>{file.path}</span>
+				<div key={file.path} className="flex min-w-0 items-start gap-1.5 rounded-md px-1.5 py-1 hover:bg-muted">
+					{file.path.includes('/') ? <Folder className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" /> : <File className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />}
+					<span className="min-w-0 flex-1 whitespace-normal break-all text-xs" title={file.path}>{file.path}</span>
 					<Button
 						variant="ghost"
 						size="icon-xs"

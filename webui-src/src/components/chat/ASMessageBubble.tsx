@@ -27,6 +27,7 @@ import { createContext, useContext } from 'react';
 import { renderToolCall } from './tool-renderers';
 import { countDiffStats, DiffStats, getResultDiff } from './tool-renderers/_shared';
 import type { TFunction, ToolCallWithResult } from './tool-renderers/types';
+import { WorkspaceMarkdown } from './WorkspaceMarkdown';
 import { Markdown } from '@/components/markdown';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import {
@@ -380,6 +381,8 @@ interface MessageBubbleProps {
 	 * 之后的归档删除）。仅在会话空闲时传入（运行中由后端 409 拒绝）。
 	 */
 	onTruncateAt?: (messageId: string) => void;
+	/** Download a relative file link through the current session workspace. */
+	onArtifactDownload?: (path: string) => void;
 }
 
 /**
@@ -399,7 +402,7 @@ interface MessageBubbleProps {
  * When `content` is empty and the message is still running, the bubble
  * body is omitted entirely so only the bottom status row renders.
  */
-export function ASMessageBubble({ message, onTruncateAt }: MessageBubbleProps) {
+export function ASMessageBubble({ message, onTruncateAt, onArtifactDownload }: MessageBubbleProps) {
 	const isUser = message.role === 'user';
 	const { t } = useTranslation();
 
@@ -457,7 +460,7 @@ export function ASMessageBubble({ message, onTruncateAt }: MessageBubbleProps) {
 					.map((block, index) => (
 						<Bubble key={index} variant={isUser ? 'muted' : 'ghost'}>
 							<BubbleContent>
-								<ASBlock block={block} />
+								<ASBlock block={block} onArtifactDownload={onArtifactDownload} />
 							</BubbleContent>
 						</Bubble>
 					))}
@@ -573,15 +576,28 @@ function ThinkingBlockView({ block }: { block: ThinkingBlock }) {
 
 interface ASBlockProps {
 	block: ExtendedContentBlock;
+	onArtifactDownload?: (path: string) => void;
 }
 
-export function ASBlock({ block, ...props }: ASBlockProps) {
+export function ASBlock({ block, onArtifactDownload, ...props }: ASBlockProps) {
 	const { t } = useTranslation();
 	// Hooks 规则：useContext 必须在顶层（主理会话的团队 hint 紧凑化）
 	const teamHintCompact = useContext(TeamHintCompactContext);
 
 	switch (block.type) {
 		case 'text':
+			if (onArtifactDownload) {
+				return (
+					<WorkspaceMarkdown
+						animated
+						isAnimating={!block.finished_at}
+						onArtifactDownload={onArtifactDownload}
+						{...props}
+					>
+						{block.text}
+					</WorkspaceMarkdown>
+				);
+			}
 			return (
 				<Markdown animated isAnimating={!block.finished_at} {...props}>
 					{block.text}
@@ -707,7 +723,7 @@ export function ASBlock({ block, ...props }: ASBlockProps) {
 					</CollapsibleTrigger>
 					<CollapsibleContent className="bg-muted p-2 rounded text-sm">
 						{items.map((item, index) => (
-							<ASBlock block={item} key={index} />
+							<ASBlock block={item} onArtifactDownload={onArtifactDownload} key={index} />
 						))}
 					</CollapsibleContent>
 				</Collapsible>

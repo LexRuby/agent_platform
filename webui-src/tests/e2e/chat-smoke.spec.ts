@@ -129,3 +129,86 @@ test('skill usage example is copied to the real browser clipboard', async ({ pag
 		await deleteSession(context, fixture);
 	}
 });
+
+
+test('long Chinese artifact names stay intact and all download entries use the workspace API', async ({ page, context }) => {
+	const fixture = await createClaimsSession(context);
+	const artifactPath = '一种科技文献增强检索方法、装置及计算机可读存储介质_权利要求书_精炼稿.md';
+	const requestedPaths: string[] = [];
+	const now = new Date().toISOString();
+	try {
+		await page.route(`**/sessions/${fixture.sessionId}/messages*`, async (route) => {
+			await route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					is_running: false,
+					messages: [{
+						id: 'artifact-message',
+						role: 'assistant',
+						name: '专利权利要求智能体',
+						content: [{
+							id: 'artifact-text',
+							type: 'text',
+							text: `[下载精炼稿](${artifactPath})`,
+							created_at: now,
+							finished_at: now,
+						}],
+						created_at: now,
+						finished_at: now,
+						finished_reason: 'completed',
+					}],
+				}),
+			});
+		});
+		await page.route('**/workspace/directories?*', async (route) => {
+			await route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					path: '',
+					entries: [{ name: artifactPath, is_dir: false, size_bytes: 100, updated_at: 0 }],
+				}),
+			});
+		});
+		await page.route('**/workspace/files/download-token?*', async (route) => {
+			requestedPaths.push(new URL(route.request().url()).searchParams.get('path') ?? '');
+			await route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({ token: 'e2e-artifact-token' }),
+			});
+		});
+		await page.route('**/workspace/files?*', async (route) => {
+			await route.fulfill({
+				status: 200,
+				contentType: 'text/markdown; charset=utf-8',
+				headers: { 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(artifactPath)}` },
+				body: '# 权利要求书',
+			});
+		});
+
+		await page.goto(`/chat/${fixture.agentId}/${fixture.sessionId}`);
+		const markdownLink = page.getByRole('link', { name: '下载精炼稿', exact: true });
+		await expect(markdownLink).toBeVisible();
+		await expect(page.getByText('[blocked]', { exact: false })).toHaveCount(0);
+
+		const expectDownload = async (action: () => Promise<void>) => {
+			const pending = page.waitForEvent('download');
+			await action();
+			const download = await pending;
+			expect(download.suggestedFilename()).toBe(artifactPath);
+		};
+		await expectDownload(() => markdownLink.click());
+		await expectDownload(() => page.locator(`button[title="下载 ${artifactPath}"]`).click());
+
+		await page.getByRole('button', { name: '产物', exact: true }).click();
+		const panelName = page.locator(`span[title="${artifactPath}"]`);
+		await expect(panelName).toBeVisible();
+		await expect(panelName).toHaveCSS('white-space', 'normal');
+		await expectDownload(() => panelName.locator('..').getByRole('button').click());
+		expect(requestedPaths).toEqual([artifactPath, artifactPath, artifactPath]);
+	} finally {
+		await deleteSession(context, fixture);
+	}
+});

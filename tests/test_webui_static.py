@@ -71,11 +71,23 @@ class TestMessageArtifacts:
     def test_artifact_download_entrypoint_exists(self):
         content = _src("components/chat/ChatContent.tsx")
         helper = _src("utils/messageArtifacts.ts")
+        workspace_markdown = _src("components/chat/WorkspaceMarkdown.tsx")
+        bubble = _src("components/chat/ASMessageBubble.tsx")
+        panel = _src("components/panel/ArtifactPanel.tsx")
         assert "extractMessageArtifacts" in content
         assert "workspaceApi.download(agentId, sessionId, path)" in content
+        assert "onArtifactDownload" in content and "onArtifactDownload" in bubble
+        assert "safeMessageArtifactPath" in workspace_markdown
+        assert "defaultOrigin: WORKSPACE_LINK_ORIGIN" in workspace_markdown
+        assert "event.stopPropagation()" in workspace_markdown
+        assert "whitespace-normal break-all" in content
+        assert "whitespace-normal break-all" in panel
         assert "messageArtifacts" in content
         assert "path.startsWith('/')" in helper
         assert "path.includes('..')" in helper
+        assert "MARKDOWN_LINK_PATTERN" in helper
+        assert "PATH_CHARACTER_CLASS" in helper
+        assert "path.includes('://')" in helper
 
     def test_assistant_images_render_inline_with_expired_token_safe_preview(self):
         content = _src("components/chat/ChatContent.tsx")

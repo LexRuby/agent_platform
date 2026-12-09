@@ -272,6 +272,9 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 											onTruncateAt={
 												phase === 'idle' ? onTruncateAt : undefined
 											}
+											onArtifactDownload={
+												message.role === 'assistant' ? downloadArtifact : undefined
+											}
 										/>
 									{message.role === 'assistant' && agentId && sessionId && (() => {
 										const text = getContentBlocks(message, 'text')
@@ -300,13 +303,14 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 															key={path}
 															variant="outline"
 															size="xs"
+															className="h-auto max-w-full justify-start whitespace-normal py-1.5 text-left"
 															disabled={downloadingArtifact === path}
 															onClick={() => void downloadArtifact(path)}
 															title={`下载 ${path}`}
 														>
-															<FileText className="size-3.5" />
-															<span className="max-w-64 truncate">{path}</span>
-															<Download className="size-3" />
+															<FileText className="size-3.5 shrink-0" />
+															<span className="min-w-0 whitespace-normal break-all">{path}</span>
+															<Download className="size-3 shrink-0" />
 														</Button>
 													))}
 												</div>
