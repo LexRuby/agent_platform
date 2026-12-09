@@ -303,5 +303,6 @@ def test_patent_prompts_require_real_figure_tools():
     assert "没有图片文件" in templates["专利说明书摘要智能体"]
     assert "build_patent_docx" in templates["专利公式图表智能体"]
     assert "refine_patent_figure" in templates["专利公式图表智能体"]
+    assert "必须逐幅给出真实 PNG 相对路径" in templates["专利公式图表智能体"]
     assert "节点内部只能白色填充" in templates["专利公式图表智能体"]
     assert "禁止逐图或分批调用" in templates["专利公式图表智能体"]

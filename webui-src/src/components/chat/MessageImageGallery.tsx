@@ -90,7 +90,7 @@ export function MessageImageGallery({ agentId, sessionId, text, artifactRevision
 								onClick={() => setSelectedPath(path)}
 								aria-label={`放大${title}`}
 							>
-								<img src={url} alt={title} className="h-auto w-full object-contain" loading="lazy" />
+								<img src={url} alt={title} className="h-auto w-full object-contain" loading="eager" />
 							</button>
 						) : (
 							<div className="flex min-h-24 items-center justify-center gap-2 bg-muted/40 text-xs text-muted-foreground">

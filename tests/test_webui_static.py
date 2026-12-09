@@ -105,6 +105,7 @@ class TestMessageArtifacts:
         assert "URL.createObjectURL(blob)" in gallery
         assert "URL.revokeObjectURL" in gallery
         assert "h-auto w-full object-contain" in gallery
+        assert 'loading="eager"' in gallery
         assert "createWorkspaceFileUrl" in api
 
     def test_workspace_artifact_tab_lists_and_downloads(self):
