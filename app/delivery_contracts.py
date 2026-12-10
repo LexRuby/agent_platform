@@ -41,7 +41,13 @@ def _json_contract(name: str, content: str) -> list[str]:
     if name == "技术信息提取.json":
         required = {"pubid", "技术背景", "技术领域", "技术问题", "技术方法", "技术效果"}
         missing = sorted(required - set(result[0]))
-        return [f"提取字段缺失：{', '.join(missing)}"] if missing else []
+        if missing:
+            return [f"提取字段缺失：{', '.join(missing)}"]
+        inconsistent = sorted(
+            field for field in result[0].get("missing_fields") or []
+            if str(result[0].get(field) or "").strip()
+        )
+        return [f"missing_fields 中的字段必须留空：{', '.join(inconsistent)}"] if inconsistent else []
     record = result[0]
     issues = []
     if not payload.get("technical_domain"):

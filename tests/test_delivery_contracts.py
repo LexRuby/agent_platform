@@ -174,3 +174,13 @@ async def test_json_contract_storage_normalizes_persisted_history():
     await storage.upsert_message("u1", "s1", message)
 
     assert json.loads(storage.messages[0].content[0].text)["result"][0]["pubid"] == "CASE-1"
+
+
+def test_extraction_missing_fields_must_remain_empty():
+    payload = _json_result("技术信息提取.json")
+    payload["result"][0]["missing_fields"] = ["技术效果"]
+    payload["result"][0]["技术效果"] = "原文未明确陈述"
+
+    issues = validate_delivery_content("技术信息提取.json", json.dumps(payload, ensure_ascii=False))
+
+    assert issues == ["missing_fields 中的字段必须留空：技术效果"]
