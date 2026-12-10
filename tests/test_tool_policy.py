@@ -104,6 +104,26 @@ async def test_background_agent_cannot_enter_incremental_edit_loop():
     filtered_abstract = filter_toolkit_for_prompt(abstract, "你是「专利说明书摘要智能体」")
     assert all(tool.name != "Edit" for tool in filtered_abstract.tool_groups[0].tools)
 
+    fusion = _toolkit()
+    fusion.tool_groups[0].tools.append(_Tool("Edit"))
+    filtered_fusion = filter_toolkit_for_prompt(fusion, "你是「专利方案融合评估智能体」")
+    assert all(tool.name != "Edit" for tool in filtered_fusion.tool_groups[0].tools)
+
+    polish = _toolkit()
+    polish.tool_groups[0].tools.append(_Tool("Edit"))
+    filtered_polish = filter_toolkit_for_prompt(polish, "你是「专利方案润色智能体」")
+    assert all(tool.name != "Edit" for tool in filtered_polish.tool_groups[0].tools)
+
+    references = _toolkit()
+    references.tool_groups[0].tools.append(_Tool("Edit"))
+    filtered_references = filter_toolkit_for_prompt(references, "你是「专利参考文献校对智能体」")
+    assert all(tool.name != "Edit" for tool in filtered_references.tool_groups[0].tools)
+
+    deai = _toolkit()
+    deai.tool_groups[0].tools.append(_Tool("Edit"))
+    filtered_deai = filter_toolkit_for_prompt(deai, "你是「专利AI去除智能体」")
+    assert all(tool.name != "Edit" for tool in filtered_deai.tool_groups[0].tools)
+
 
 @pytest.mark.asyncio
 async def test_extraction_agent_has_no_task_orchestration_tools():

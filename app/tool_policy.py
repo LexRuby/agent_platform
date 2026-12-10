@@ -8,6 +8,10 @@ from agentscope.tool import ToolGroup, Toolkit
 _CLAIMS_PROMPT_MARKER = "你是「专利权利要求智能体」"
 _BACKGROUND_PROMPT_MARKER = "你是「专利背景技术智能体」"
 _ABSTRACT_PROMPT_MARKER = "你是「专利说明书摘要智能体」"
+_FUSION_PROMPT_MARKER = "你是「专利方案融合评估智能体」"
+_POLISH_PROMPT_MARKER = "你是「专利方案润色智能体」"
+_REFERENCES_PROMPT_MARKER = "你是「专利参考文献校对智能体」"
+_DEAI_PROMPT_MARKER = "你是「专利AI去除智能体」"
 _EXTRACTION_PROFILE_MARKER = "agentforge-profile: patent-technology-extraction"
 _ANALYSIS_PROFILE_MARKER = "agentforge-profile: patent-technology-analysis"
 _BACKGROUND_EXCLUDED_TOOLS = {"Edit", "MultiEdit"}
@@ -42,7 +46,14 @@ def filter_toolkit_for_prompt(toolkit: Toolkit, prompt: str) -> Toolkit:
     if os.environ.get("AGENTFORGE_CLAIMS_TOOL_POLICY") == "0":
         return toolkit
     if not is_single_case_claims_prompt(prompt):
-        if _BACKGROUND_PROMPT_MARKER in prompt or _ABSTRACT_PROMPT_MARKER in prompt:
+        if any(marker in prompt for marker in (
+            _BACKGROUND_PROMPT_MARKER,
+            _ABSTRACT_PROMPT_MARKER,
+            _FUSION_PROMPT_MARKER,
+            _POLISH_PROMPT_MARKER,
+            _REFERENCES_PROMPT_MARKER,
+            _DEAI_PROMPT_MARKER,
+        )):
             for group in toolkit.tool_groups:
                 if group.name == "basic":
                     group.tools = [

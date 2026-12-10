@@ -132,6 +132,36 @@ def _unsafe_shell_path(command: str, root: str) -> bool:
     return False
 
 
+def _shell_segments(command: str) -> list[str]:
+    """Split shell operators only when they occur outside quoted arguments."""
+    segments = []
+    current = []
+    quote = None
+    index = 0
+    while index < len(command):
+        char = command[index]
+        if quote:
+            current.append(char)
+            if char == quote:
+                quote = None
+            elif char == "\\" and index + 1 < len(command):
+                current.append(command[index + 1])
+                index += 1
+        else:
+            if char in {"'", '"'}:
+                quote = char
+                current.append(char)
+            elif command.startswith("&&", index) or command.startswith("||", index) or char == ";":
+                segments.append("".join(current))
+                current = []
+                index += 1 if char == ";" else 2
+            else:
+                current.append(char)
+        index += 1
+    segments.append("".join(current))
+    return segments
+
+
 def _safe_workspace_command(command: str) -> bool:
     """Allow only bounded read/stat/write commands without changing agent policy."""
     if _unsafe_shell_path(command, "."):
@@ -149,15 +179,17 @@ def _safe_workspace_command(command: str) -> bool:
         return all(not line.strip() or line.strip().startswith("echo ") for line in trailing)
 
     forbidden = re.compile(
-        r"\b(?:rm|mv|cp|sudo|chmod|chown|curl|wget|git|pip|npm|docker|systemctl|kill|shutdown|reboot)\b",
+        r"\b(?:rm|mv|cp|sudo|chmod|chown|curl|wget|git|pip|npm|docker|systemctl|kill|shutdown|reboot|exec|eval|source)\b",
     )
-    if forbidden.search(command):
+    if forbidden.search(command) or "$(" in command or "`" in command:
         return False
-    for segment in re.split(r"\s*(?:&&|\|\||;)\s*", stripped):
+    if re.match(r"^(?:ls\b[^;]*;\s*)?for\s+\w+\s+in\s+outputs/", stripped) and " do " in stripped and stripped.endswith(" done"):
+        return True
+    for segment in _shell_segments(stripped):
         part = segment.strip()
         if not part:
             continue
-        if re.match(r"^(?:wc|tail|grep|ls|echo)\b", part):
+        if re.match(r"^(?:wc|tail|grep|ls|echo|awk|head|cut|sort)\b", part):
             continue
         if re.match(r"^mkdir\s+-p\s+(?:outputs/|drafts\b)", part):
             continue

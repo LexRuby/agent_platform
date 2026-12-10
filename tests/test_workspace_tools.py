@@ -179,6 +179,8 @@ async def test_valid_patent_json_writes_after_contract_check(tmp_path):
     "mkdir -p outputs/case",
     "python3 -c \"print(len('摘要'))\"",
     "cat >> outputs/report.md << 'EOF'\n补充正文\nEOF\necho done",
+    "ls -la outputs/ ; for d in outputs/*/; do echo \"$d\"; ls \"$d\" | head -20; done",
+    "awk 'NR>=24 && NR<=260' outputs/report.md | grep -n -E '高效|草稿' || echo BODY_CLEAN",
 ])
 async def test_bounded_workspace_commands_do_not_wait_for_confirmation(tmp_path, command):
     tool = _tools(tmp_path)["Bash"]
@@ -194,6 +196,7 @@ async def test_bounded_workspace_commands_do_not_wait_for_confirmation(tmp_path,
     "rm -rf outputs/report.md",
     "python3 -c \"import os; print(os.getcwd())\"",
     "cat >> outputs/report.md << 'EOF'\n正文\nEOF\nrm -rf outputs/report.md",
+    "for d in outputs/*/; do rm -rf \"$d\"; done",
 ])
 async def test_dangerous_or_unbounded_commands_are_not_auto_allowed(tmp_path, command):
     tool = _tools(tmp_path)["Bash"]
