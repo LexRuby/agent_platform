@@ -1,4 +1,4 @@
-"""Install or refresh the maintained patent small agents for local accounts."""
+"""Install or refresh maintained patent agents with explicit leader/member types."""
 
 import argparse
 import asyncio
@@ -14,6 +14,7 @@ from agentscope.agent import ContextConfig, ReActConfig
 from agentscope.app.storage import RedisStorage
 from agentscope.app.storage._model import AgentData, AgentRecord
 
+from app.agent_type import AgentTypeStore, LEADER, MEMBER
 from app.prompt_templates import list_prompt_templates
 
 
@@ -43,6 +44,8 @@ PATENT_REACT_LIMITS = {
     "专利上位概括智能体": 20,
     "专利公式图表智能体": 20,
     "专利背景技术智能体": 20,
+    "专利具体实施方式智能体": 20,
+    "专利AI去除智能体": 20,
     "专利差异化独权骨架智能体": 12,
 }
 
@@ -51,6 +54,10 @@ USERS_DIR = BASE_DIR / "data" / "users"
 
 def _max_iters(name: str) -> int:
     return PATENT_REACT_LIMITS.get(name, ReActConfig().max_iters)
+
+
+def _agent_type(name: str) -> str:
+    return LEADER if name == "专利撰写主理人" else MEMBER
 
 
 def _templates() -> dict[str, str]:
@@ -70,6 +77,7 @@ async def install(users: list[str], host: str, port: int, dry_run: bool) -> int:
     async with RedisStorage(host=host, port=port) as storage:
         for user in valid_users:
             existing = {record.data.name: record for record in await storage.list_agents(user)}
+            agent_types = AgentTypeStore()
             created = updated = unchanged = 0
             for name, prompt in templates.items():
                 record = existing.get(name)
@@ -82,7 +90,9 @@ async def install(users: list[str], host: str, port: int, dry_run: bool) -> int:
                             context_config=ContextConfig(),
                             react_config=ReActConfig(max_iters=_max_iters(name)),
                         )
-                        await storage.upsert_agent(user, AgentRecord(user_id=user, data=data))
+                        record = AgentRecord(user_id=user, data=data)
+                        await storage.upsert_agent(user, record)
+                        existing[name] = record
                 elif (
                     record.data.system_prompt != prompt
                     or record.data.react_config.max_iters != _max_iters(name)
@@ -98,8 +108,11 @@ async def install(users: list[str], host: str, port: int, dry_run: bool) -> int:
                         })
                         refreshed = record.model_copy(update={"data": data, "updated_at": datetime.now()})
                         await storage.upsert_agent(user, refreshed)
+                        existing[name] = refreshed
                 else:
                     unchanged += 1
+                if not dry_run and existing.get(name) is not None:
+                    agent_types.set(existing[name].id, _agent_type(name))
             mode = "预演" if dry_run else "完成"
             print(f"{user}: {mode}，新增 {created}，更新 {updated}，未变化 {unchanged}")
             for deprecated_name in DEPRECATED_PATENT_AGENT_NAMES:

@@ -1,6 +1,7 @@
 """Patent-agent installation contract."""
 
-from scripts.install_patent_agents import PATENT_AGENT_NAMES, _max_iters, _templates
+from app.agent_type import LEADER, MEMBER
+from scripts.install_patent_agents import PATENT_AGENT_NAMES, _agent_type, _max_iters, _templates
 
 
 def test_patent_agents_are_installable():
@@ -27,6 +28,11 @@ def test_patent_agents_are_installable():
         assert "agentforge-profile: patent-drafting" in templates[name], name
 
 
+def test_patent_leader_is_not_classified_as_small_agent():
+    assert _agent_type("专利撰写主理人") == LEADER
+    assert all(_agent_type(name) == MEMBER for name in PATENT_AGENT_NAMES if name != "专利撰写主理人")
+
+
 def test_background_prompt_has_bounded_single_pass_research():
     content = _templates()["专利背景技术智能体"]
     assert "search_patents` 全过程最多一次" in content
@@ -34,6 +40,28 @@ def test_background_prompt_has_bounded_single_pass_research():
     assert "check_patent_terminology` 最多一次" in content
     assert "只用 Write 完整写入一次" in content
     assert _max_iters("专利背景技术智能体") == 20
+
+
+def test_reference_prompt_has_single_write_bounded_delivery():
+    content = _templates()["专利参考文献校对智能体"]
+    assert "只用 Write 完整写入一次" in content
+    assert "不调用 Edit/MultiEdit" in content
+    assert "8000 字以内" in content
+
+
+def test_polish_prompt_has_single_write_bounded_delivery():
+    content = _templates()["专利方案润色智能体"]
+    assert "只用 Write 完整写入一次" in content
+    assert "不调用 Edit/MultiEdit" in content
+    assert "8000 字以内" in content
+    assert "不留到下一轮" in content
+
+
+def test_fusion_prompt_isolated_inputs_and_single_write():
+    content = _templates()["专利方案融合评估智能体"]
+    assert "不遍历或读取工作区其他历史产物" in content
+    assert "只用 Write 完整写入一次" in content
+    assert "8000 字以内" in content
 
 
 def test_invention_prompt_uses_full_text_once_for_quality_checks():
@@ -68,8 +96,8 @@ def test_skeleton_prompt_has_bounded_grouped_delivery():
 def test_iteration_limits_are_scoped_to_known_looping_agents():
     assert _max_iters("专利上位概括智能体") == 20
     assert _max_iters("专利公式图表智能体") == 20
-    assert _max_iters("专利具体实施方式智能体") == 50
-    assert _max_iters("专利AI去除智能体") == 50
+    assert _max_iters("专利具体实施方式智能体") == 20
+    assert _max_iters("专利AI去除智能体") == 20
 
 
 def test_claims_prompt_avoids_task_management_for_one_case():
@@ -88,6 +116,9 @@ def test_embodiment_prompt_has_bounded_write_then_verify_workflow():
     assert "不在正文写作阶段调用附图工具" in content
     assert "不得因此追加 Grep" in content
     assert "不得再用 Read 确认最终文件状态" in content
+    assert "只用 Write 完整写入一次" in content
+    assert "不用 Grep/Bash 重复抽查" in content
+    assert "不得留到下一轮" in content
 
 
 def test_ai_removal_prompt_has_single_pass_delivery_budget():
