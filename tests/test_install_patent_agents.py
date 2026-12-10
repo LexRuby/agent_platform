@@ -36,6 +36,13 @@ def test_background_prompt_has_bounded_single_pass_research():
     assert _max_iters("专利背景技术智能体") == 20
 
 
+def test_invention_prompt_uses_full_text_once_for_quality_checks():
+    content = _templates()["专利发明内容智能体"]
+    assert "各最多一次" in content
+    assert "传入完整章节正文" in content
+    assert "只用 Write 完整写入一次" in content
+
+
 def test_abstract_prompt_has_single_write_delivery():
     content = _templates()["专利说明书摘要智能体"]
     assert "只用 Write 完整写入一次" in content
