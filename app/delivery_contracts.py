@@ -5,6 +5,9 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from typing import Any
+
+from agentscope.message import Msg, TextBlock
 
 from .patent_quality_tools import _claim_blocks
 
@@ -104,3 +107,95 @@ def validate_delivery_content(relative_path: str, content: str) -> list[str]:
     if len(content) < minimum_chars:
         issues.append(f"交付内容仅 {len(content)} 字符，疑似被截断")
     return issues
+
+
+_JSON_PROFILE_MARKERS = (
+    "agentforge-profile: patent-technology-extraction",
+    "agentforge-profile: patent-technology-analysis",
+)
+
+
+def normalize_json_response(text: str) -> str:
+    """Remove presentation-only wrappers when a strict JSON payload is recoverable."""
+    stripped = text.strip()
+    try:
+        json.loads(stripped)
+        return stripped
+    except json.JSONDecodeError:
+        pass
+    for match in re.finditer(r"```(?:json)?\s*([\s\S]*?)```", stripped, re.I):
+        candidate = match.group(1).strip()
+        try:
+            json.loads(candidate)
+            return candidate
+        except json.JSONDecodeError:
+            continue
+    start = stripped.find("{")
+    if start >= 0:
+        try:
+            payload, end = json.JSONDecoder().raw_decode(stripped[start:])
+            json.dumps(payload)
+            return stripped[start:start + end].strip()
+        except json.JSONDecodeError:
+            pass
+    return text
+
+
+def patch_json_contract_agent(base_cls: type) -> type:
+    """Normalize final JSON messages without changing other agents' output."""
+    if getattr(base_cls, "_agentforge_json_contract", False):
+        return base_cls
+
+    class JsonContractAgent(base_cls):
+        _agentforge_json_contract = True
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            prompt = str(kwargs.get("system_prompt") or "")
+            self._agentforge_strict_json = any(marker in prompt for marker in _JSON_PROFILE_MARKERS)
+            super().__init__(*args, **kwargs)
+
+        async def reply_stream(self, inputs=None, *args: Any, **kwargs: Any):
+            async for event in super().reply_stream(inputs, *args, **kwargs):
+                if self._agentforge_strict_json and isinstance(event, Msg) and event.role == "assistant":
+                    event = event.model_copy(deep=True)
+                    normalized_blocks = []
+                    for block in event.content:
+                        if isinstance(block, TextBlock):
+                            normalized = normalize_json_response(block.text)
+                            if normalized != block.text:
+                                block = block.model_copy(update={"text": normalized})
+                            normalized_blocks.append(block)
+                    event.content = normalized_blocks
+                yield event
+
+    return JsonContractAgent
+
+
+def patch_json_contract_storage(storage: Any) -> None:
+    """Normalize persisted strict-JSON replies before history APIs read them."""
+    original = type(storage).upsert_message
+    if getattr(original, "_agentforge_json_contract_storage", False):
+        return
+
+    async def normalized_upsert(self: Any, user_id: str, session_id: str, msg: Any) -> None:
+        try:
+            raw = await self._client.get(f"agentscope:user:{user_id}:session:{session_id}")
+            session = json.loads(raw) if raw else {}
+            agent_id = session.get("agent_id") or ""
+            agent = await self.get_agent(user_id, agent_id) if agent_id else None
+            prompt = getattr(getattr(agent, "data", None), "system_prompt", "") or ""
+            if (
+                any(marker in prompt for marker in _JSON_PROFILE_MARKERS)
+                and getattr(msg, "role", None) == "assistant"
+            ):
+                msg = msg.model_copy(deep=True)
+                for block in msg.content:
+                    if isinstance(block, TextBlock):
+                        block.text = normalize_json_response(block.text)
+        except Exception:
+            # Storage inspection must never replace the original chat operation.
+            pass
+        await original(self, user_id, session_id, msg)
+
+    normalized_upsert._agentforge_json_contract_storage = True
+    type(storage).upsert_message = normalized_upsert

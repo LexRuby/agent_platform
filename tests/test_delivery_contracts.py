@@ -2,7 +2,17 @@ from __future__ import annotations
 
 import json
 
-from app.delivery_contracts import validate_delivery_content
+from types import SimpleNamespace
+
+import pytest
+from agentscope.message import Msg, TextBlock
+
+from app.delivery_contracts import (
+    normalize_json_response,
+    patch_json_contract_agent,
+    patch_json_contract_storage,
+    validate_delivery_content,
+)
 
 
 def _json_result(name: str) -> dict:
@@ -81,3 +91,86 @@ def test_claims_ignores_numbered_appendices():
 def test_unrelated_workspace_files_are_not_blocked():
     assert validate_delivery_content("notes.md", "任意普通笔记") == []
     assert validate_delivery_content("draft.txt", "") != []
+
+
+@pytest.mark.parametrize("wrapper", [
+    "plain",
+    "fence",
+    "commentary",
+])
+def test_json_response_normalization_preserves_payload(wrapper):
+    text = json.dumps({"result": [{"pubid": "CASE-1"}]}, ensure_ascii=False)
+    if wrapper == "fence":
+        text = f"```json\n{text}\n```"
+    elif wrapper == "commentary":
+        text = f"```json\n{text}\n```\n附加解释"
+
+    normalized = normalize_json_response(text)
+
+    assert json.loads(normalized)["result"][0]["pubid"] == "CASE-1"
+
+
+def test_invalid_json_response_is_not_silently_changed():
+    text = "没有可解析的 JSON"
+
+    assert normalize_json_response(text) == text
+
+
+@pytest.mark.asyncio
+async def test_json_contract_agent_normalizes_only_target_agents():
+    payload = json.dumps({"result": [{"pubid": "CASE-1"}]})
+
+    class Base:
+        def __init__(self, system_prompt=""):
+            self.system_prompt = system_prompt
+
+        async def reply_stream(self, inputs=None):
+            yield Msg(
+                name="agent",
+                role="assistant",
+                content=[TextBlock(text=f"```json\n{payload}\n```")],
+            )
+
+    target_cls = patch_json_contract_agent(Base)
+    target = target_cls(system_prompt="agentforge-profile: patent-technology-analysis")
+    target_events = [event async for event in target.reply_stream()]
+    assert json.loads(target_events[0].content[0].text)["result"][0]["pubid"] == "CASE-1"
+
+    other = target_cls(system_prompt="普通助手")
+    other_events = [event async for event in other.reply_stream()]
+    assert other_events[0].content[0].text.startswith("```json")
+
+
+@pytest.mark.asyncio
+async def test_json_contract_storage_normalizes_persisted_history():
+    payload = json.dumps({"result": [{"pubid": "CASE-1"}]})
+
+    class Storage:
+        def __init__(self):
+            self.messages = []
+
+            class Client:
+                async def get(self, key):
+                    return json.dumps({"agent_id": "a1"})
+
+            self._client = Client()
+
+        async def get_agent(self, user_id, agent_id):
+            return SimpleNamespace(data=SimpleNamespace(
+                system_prompt="agentforge-profile: patent-technology-analysis",
+            ))
+
+        async def upsert_message(self, user_id, session_id, msg):
+            self.messages.append(msg)
+
+    storage = Storage()
+    patch_json_contract_storage(storage)
+    message = Msg(
+        name="agent",
+        role="assistant",
+        content=[TextBlock(text=f"```json\n{payload}\n```\n额外说明")],
+    )
+
+    await storage.upsert_message("u1", "s1", message)
+
+    assert json.loads(storage.messages[0].content[0].text)["result"][0]["pubid"] == "CASE-1"

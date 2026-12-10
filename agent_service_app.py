@@ -76,6 +76,10 @@ from app.auth import (
 from app.ark_credential import ArkCredential, sync_ark_models
 from app.chat_error_diagnostics import patch_chat_setup_diagnostics
 from app.context_policy import ContextPolicyAgent
+from app.delivery_contracts import (
+    patch_json_contract_agent,
+    patch_json_contract_storage,
+)
 from app.model_call_metrics import patch_ark_call_metrics
 from app.model_error_diagnostics import patch_ark_model_diagnostics
 from app.observability import (
@@ -138,12 +142,13 @@ patch_tool_policy()
 # ``self._agent_cls = custom_agent_cls or Agent`` 在构造时固化类引用，
 # create_app 之后再 patch ``_chat.Agent`` 不会被使用（2026-11-11 排查：
 # Jaeger 只有 HTTP span、LLM 指标为空、SOP 注入同样失效的根因）。
-# 两层包装正交、可任意顺序组合；未启用观测时原样透传 ContextPolicyAgent。
+# 各运行时包装正交、可任意顺序组合；未启用观测时原样透传 ContextPolicyAgent。
 setup_observability(
     os.environ.get("AGENTFORGE_OTLP_TRACES_ENDPOINT", ""),
     os.environ.get("AGENTFORGE_OTLP_METRICS_ENDPOINT", ""),
 )
 _runtime_agent_cls = patch_runtime_sop(ContextPolicyAgent)
+_runtime_agent_cls = patch_json_contract_agent(_runtime_agent_cls)
 _runtime_agent_cls = patch_runtime_patent_skills(_runtime_agent_cls)
 _runtime_agent_cls = patch_runtime_observability(_runtime_agent_cls)
 
@@ -278,6 +283,7 @@ app.include_router(team_fork_router)
 from app.chat_safety import patch_chat_safety  # noqa: E402
 
 patch_chat_safety()
+patch_json_contract_storage(storage)
 patch_patent_observations(storage)
 
 # 运行时技能沉淀 SOP 注入 + OpenTelemetry 可观测中间件：已在 create_app
