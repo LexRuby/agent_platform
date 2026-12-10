@@ -19,6 +19,8 @@ from agentscope.tool import ToolBase, ToolChunk, ToolMiddlewareBase
 from agentscope.tool._builtin import Bash, Edit, Glob, Grep, Read, Write
 from agentscope.tool._builtin._backend import ExecResult, LocalBackend
 
+from .delivery_contracts import validate_delivery_content
+
 
 RELATIVE_PATH_DESCRIPTION = (
     "Path relative to the current workspace. Use '.' for its root. "
@@ -130,6 +132,46 @@ def _unsafe_shell_path(command: str, root: str) -> bool:
     return False
 
 
+def _safe_workspace_command(command: str) -> bool:
+    """Allow only bounded read/stat/write commands without changing agent policy."""
+    if _unsafe_shell_path(command, "."):
+        return False
+    stripped = command.strip()
+    if re.match(r"^cat\s+(?:>>|>)\s+outputs/", stripped):
+        lines = stripped.splitlines()
+        forbidden = re.compile(
+            r"\b(?:rm|mv|cp|sudo|chmod|chown|curl|wget|git|pip|npm|docker|systemctl|kill|shutdown|reboot)\b",
+        )
+        if forbidden.search(lines[0]):
+            return False
+        eof_indexes = [index for index, line in enumerate(lines) if line.strip() == "EOF"]
+        trailing = lines[eof_indexes[-1] + 1:] if eof_indexes else []
+        return all(not line.strip() or line.strip().startswith("echo ") for line in trailing)
+
+    forbidden = re.compile(
+        r"\b(?:rm|mv|cp|sudo|chmod|chown|curl|wget|git|pip|npm|docker|systemctl|kill|shutdown|reboot)\b",
+    )
+    if forbidden.search(command):
+        return False
+    for segment in re.split(r"\s*(?:&&|\|\||;)\s*", stripped):
+        part = segment.strip()
+        if not part:
+            continue
+        if re.match(r"^(?:wc|tail|grep|ls|echo)\b", part):
+            continue
+        if re.match(r"^mkdir\s+-p\s+(?:outputs/|drafts\b)", part):
+            continue
+        if re.match(r"^python3?\s+-c\b", part):
+            if re.search(
+                r"\b(?:import|open|eval|exec|input|socket|requests|subprocess|os|sys|shutil|pathlib)\b|__import__",
+                part,
+            ):
+                return False
+            continue
+        return False
+    return True
+
+
 class WorkspacePathMiddleware(ToolMiddlewareBase):
     """Resolve relative inputs internally and redact physical paths in output."""
 
@@ -143,6 +185,21 @@ class WorkspacePathMiddleware(ToolMiddlewareBase):
         next_handler: Callable[..., AsyncGenerator[ToolChunk, None]],
     ) -> AsyncGenerator[ToolChunk, None]:
         updated = dict(input_kwargs)
+        if tool.name == "Write":
+            issues = validate_delivery_content(
+                str(updated.get("file_path") or ""),
+                updated.get("content") or "",
+            )
+            if issues:
+                yield ToolChunk(
+                    content=[TextBlock(
+                        text="交付校验未通过，文件未写入：" + "；".join(issues)
+                        + "。请完整修正后重新调用 Write。",
+                    )],
+                    state=ToolResultState.ERROR,
+                    is_last=True,
+                )
+                return
         try:
             if tool.name in {"Read", "Write", "Edit"}:
                 updated["file_path"] = _relative_target(
@@ -297,6 +354,12 @@ class WorkspaceBash(Bash):
                 behavior=PermissionBehavior.DENY,
                 message="命令只能访问当前工作区内的相对路径",
                 decision_reason="Workspace boundary",
+            )
+        if _safe_workspace_command(normalized["command"]):
+            return PermissionDecision(
+                behavior=PermissionBehavior.ALLOW,
+                message="当前工作区内的读取、统计或受限写入命令自动执行。",
+                decision_reason="Safe workspace command",
             )
         return await super().check_permissions(normalized, context)
 

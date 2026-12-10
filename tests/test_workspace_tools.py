@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -140,3 +141,64 @@ def test_project_space_files_are_downloadable():
     assert "else void handleDownload(entryPath)" in dialog
     assert "'/workspace/files/download-token'" in api
     assert "url.searchParams.set('download', 'true')" in api
+
+
+@pytest.mark.asyncio
+async def test_invalid_patent_json_is_not_written(tmp_path):
+    tool = _tools(tmp_path)["Write"]
+
+    chunks = await _chunks(
+        tool,
+        file_path="outputs/case/技术方案分析.json",
+        content='{"result": [{"source_pubids":',
+    )
+
+    assert chunks[-1].state.value == "error"
+    assert "文件未写入" in chunks[-1].content[0].text
+    assert not (tmp_path / "outputs/case/技术方案分析.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_valid_patent_json_writes_after_contract_check(tmp_path):
+    tool = _tools(tmp_path)["Write"]
+    content = json.dumps({
+        "technical_domain": "algorithm",
+        "result": [{"source_pubids": ["CASE-1"], "source_records": [{"pubid": "CASE-1"}]}],
+    })
+
+    chunks = await _chunks(tool, file_path="outputs/case/技术方案分析.json", content=content)
+
+    assert "has been written successfully" in chunks[-1].content[0].text
+    assert json.loads((tmp_path / "outputs/case/技术方案分析.json").read_text())["technical_domain"] == "algorithm"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command", [
+    "wc -l outputs/report.md && tail -5 outputs/report.md",
+    "grep -nE '高效|草稿' outputs/report.md || echo '无禁用词命中'",
+    "mkdir -p outputs/case",
+    "python3 -c \"print(len('摘要'))\"",
+    "cat >> outputs/report.md << 'EOF'\n补充正文\nEOF\necho done",
+])
+async def test_bounded_workspace_commands_do_not_wait_for_confirmation(tmp_path, command):
+    tool = _tools(tmp_path)["Bash"]
+    context = PermissionContext(mode=PermissionMode.ACCEPT_EDITS)
+
+    decision = await tool.check_permissions({"command": command}, context)
+
+    assert decision.behavior is PermissionBehavior.ALLOW
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command", [
+    "rm -rf outputs/report.md",
+    "python3 -c \"import os; print(os.getcwd())\"",
+    "cat >> outputs/report.md << 'EOF'\n正文\nEOF\nrm -rf outputs/report.md",
+])
+async def test_dangerous_or_unbounded_commands_are_not_auto_allowed(tmp_path, command):
+    tool = _tools(tmp_path)["Bash"]
+    context = PermissionContext(mode=PermissionMode.ACCEPT_EDITS)
+
+    decision = await tool.check_permissions({"command": command}, context)
+
+    assert decision.behavior is not PermissionBehavior.ALLOW
