@@ -7,7 +7,19 @@ from agentscope.tool import ToolGroup, Toolkit
 
 _CLAIMS_PROMPT_MARKER = "你是「专利权利要求智能体」"
 _BACKGROUND_PROMPT_MARKER = "你是「专利背景技术智能体」"
+_EXTRACTION_PROFILE_MARKER = "agentforge-profile: patent-technology-extraction"
+_ANALYSIS_PROFILE_MARKER = "agentforge-profile: patent-technology-analysis"
 _BACKGROUND_EXCLUDED_TOOLS = {"Edit", "MultiEdit"}
+_EXTRACTION_EXCLUDED_TOOLS = {
+    "TaskCreate",
+    "TaskList",
+    "TaskGet",
+    "TaskUpdate",
+    "TeamCreate",
+    "AgentCreate",
+    "AgentInvite",
+    "TeamDelete",
+}
 _CLAIMS_EXCLUDED_TOOLS = {
     "TaskCreate",
     "TaskList",
@@ -35,6 +47,13 @@ def filter_toolkit_for_prompt(toolkit: Toolkit, prompt: str) -> Toolkit:
                     group.tools = [
                         tool for tool in group.tools
                         if tool.name not in _BACKGROUND_EXCLUDED_TOOLS
+                    ]
+        if _EXTRACTION_PROFILE_MARKER in prompt or _ANALYSIS_PROFILE_MARKER in prompt:
+            for group in toolkit.tool_groups:
+                if group.name == "basic":
+                    group.tools = [
+                        tool for tool in group.tools
+                        if tool.name not in _EXTRACTION_EXCLUDED_TOOLS
                     ]
         return toolkit
     deferred = []

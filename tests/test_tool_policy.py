@@ -101,6 +101,27 @@ async def test_background_agent_cannot_enter_incremental_edit_loop():
 
 
 @pytest.mark.asyncio
+async def test_extraction_agent_has_no_task_orchestration_tools():
+    toolkit = _toolkit()
+
+    filtered = filter_toolkit_for_prompt(
+        toolkit, "agentforge-profile: patent-technology-extraction",
+    )
+
+    names = {tool.name for group in filtered.tool_groups for tool in group.tools}
+    assert "TaskCreate" not in names
+    assert "TeamCreate" not in names
+    assert "Read" in names
+
+    analysis = filter_toolkit_for_prompt(
+        _toolkit(), "agentforge-profile: patent-technology-analysis",
+    )
+    analysis_names = {tool.name for group in analysis.tool_groups for tool in group.tools}
+    assert "TaskCreate" not in analysis_names
+    assert "TeamCreate" not in analysis_names
+
+
+@pytest.mark.asyncio
 async def test_other_agents_keep_the_complete_toolkit():
     toolkit = _toolkit()
     original_groups = toolkit.tool_groups.copy()
