@@ -99,6 +99,11 @@ async def test_background_agent_cannot_enter_incremental_edit_loop():
     assert all(tool.name != "Edit" for tool in filtered.tool_groups[0].tools)
     assert any(tool.name == "Read" for tool in filtered.tool_groups[0].tools)
 
+    abstract = _toolkit()
+    abstract.tool_groups[0].tools.append(_Tool("Edit"))
+    filtered_abstract = filter_toolkit_for_prompt(abstract, "你是「专利说明书摘要智能体」")
+    assert all(tool.name != "Edit" for tool in filtered_abstract.tool_groups[0].tools)
+
 
 @pytest.mark.asyncio
 async def test_extraction_agent_has_no_task_orchestration_tools():

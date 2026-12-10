@@ -36,6 +36,13 @@ def test_background_prompt_has_bounded_single_pass_research():
     assert _max_iters("专利背景技术智能体") == 20
 
 
+def test_abstract_prompt_has_single_write_delivery():
+    content = _templates()["专利说明书摘要智能体"]
+    assert "只用 Write 完整写入一次" in content
+    assert "不调用 Edit/MultiEdit" in content
+    assert "工作区相对 PNG 路径" in content
+
+
 def test_search_prompt_has_bounded_report_delivery():
     content = _templates()["专利划界检索智能体"]
     assert "报告控制在 4000 字以内" in content
