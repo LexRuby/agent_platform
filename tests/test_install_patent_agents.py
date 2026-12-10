@@ -36,6 +36,21 @@ def test_background_prompt_has_bounded_single_pass_research():
     assert _max_iters("专利背景技术智能体") == 20
 
 
+def test_search_prompt_has_bounded_report_delivery():
+    content = _templates()["专利划界检索智能体"]
+    assert "报告控制在 4000 字以内" in content
+    assert "只用 Write 完整写入一次" in content
+    assert "不用 Bash 做行数或结尾检查" in content
+
+
+def test_skeleton_prompt_has_bounded_grouped_delivery():
+    content = _templates()["专利差异化独权骨架智能体"]
+    assert "最多 8 组" in content
+    assert "不超过 3000 字" in content
+    assert "只用 Write 完整写入一次" in content
+    assert _max_iters("专利差异化独权骨架智能体") == 12
+
+
 def test_iteration_limits_are_scoped_to_known_looping_agents():
     assert _max_iters("专利上位概括智能体") == 20
     assert _max_iters("专利公式图表智能体") == 20

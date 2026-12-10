@@ -43,6 +43,7 @@ PATENT_REACT_LIMITS = {
     "专利上位概括智能体": 20,
     "专利公式图表智能体": 20,
     "专利背景技术智能体": 20,
+    "专利差异化独权骨架智能体": 12,
 }
 
 USERS_DIR = BASE_DIR / "data" / "users"
